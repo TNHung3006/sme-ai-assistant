@@ -75,19 +75,49 @@ public static class CopilotChatEndpoints
             response.Headers.Connection = "keep-alive";
             response.Headers["X-Accel-Buffering"] = "no";
 
-            await foreach (var evt in orchestrator.StreamReplyAsync(sessionId, prompt, ct).ConfigureAwait(false))
+            var emittedError = false;
+            try
             {
-                var json = JsonSerializer.Serialize(evt.Payload, SseJsonOptions);
-                var frame = $"event: {evt.EventType}\ndata: {json}\n\n";
-                var bytes = Encoding.UTF8.GetBytes(frame);
-                await response.Body.WriteAsync(bytes, ct).ConfigureAwait(false);
-                await response.Body.FlushAsync(ct).ConfigureAwait(false);
+                await foreach (var evt in orchestrator.StreamReplyAsync(sessionId, prompt, ct).ConfigureAwait(false))
+                {
+                    if (string.Equals(evt.EventType, AgentStreamEventTypes.Error, StringComparison.Ordinal))
+                    {
+                        emittedError = true;
+                    }
+
+                    await WriteSseEventAsync(response, evt, ct).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested || httpContext.RequestAborted.IsCancellationRequested)
+            {
+                // Client disconnected or request cancelled; exit SSE stream cleanly.
+            }
+            catch (Exception)
+            {
+                if (!emittedError && !httpContext.RequestAborted.IsCancellationRequested)
+                {
+                    var errorEvt = new AgentStreamEvent(
+                        AgentStreamEventTypes.Error,
+                        new AgentErrorPayload(
+                            "STREAM_FAILED",
+                            "Đã xảy ra lỗi khi xử lý phản hồi từ trợ lý AI. Vui lòng thử lại."));
+                    await WriteSseEventAsync(response, errorEvt, CancellationToken.None).ConfigureAwait(false);
+                }
             }
 
             return Results.Empty;
         });
 
         return app;
+    }
+
+    private static async Task WriteSseEventAsync(HttpResponse response, AgentStreamEvent evt, CancellationToken ct)
+    {
+        var json = JsonSerializer.Serialize(evt.Payload, SseJsonOptions);
+        var frame = $"event: {evt.EventType}\ndata: {json}\n\n";
+        var bytes = Encoding.UTF8.GetBytes(frame);
+        await response.Body.WriteAsync(bytes, ct).ConfigureAwait(false);
+        await response.Body.FlushAsync(ct).ConfigureAwait(false);
     }
 
     private static async Task<T?> TryReadOptionalJsonAsync<T>(HttpContext httpContext, CancellationToken ct)

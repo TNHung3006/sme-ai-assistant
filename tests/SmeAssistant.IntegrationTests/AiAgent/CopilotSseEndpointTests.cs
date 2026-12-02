@@ -261,11 +261,56 @@ public sealed class CopilotSseEndpointTests
         Assert.Matches(new Regex(@"REVOKE\s+ALL\s+ON\s+chat_sessions,\s*chat_messages\s+FROM\s+ai_connector,\s*ai_ro_owner,\s*ai_ro_accountant,\s*ai_ro_warehouse,\s*ai_ro_sales\s*;", RegexOptions.IgnoreCase), rlsSql);
     }
 
+    [Fact]
+    public async Task CopilotStreamEndpoint_WhenLlmThrowsMidStream_EmitsErrorSseEventInsteadOfCrashing()
+    {
+        var failingLlm = new MidStreamFailingLlmClient();
+        await using var app = new CopilotTestFactory(services =>
+        {
+            services.RemoveAll<IAgentLlmClient>();
+            services.AddSingleton<IAgentLlmClient>(failingLlm);
+        });
+        await app.InitializeAsync();
+
+        var tenant = await app.BootstrapTenantWithAllRolesAsync("Copilot Error Alpha", "copilot-error-alpha");
+        using var ownerClient = app.CreateAuthorizedClient(tenant.OwnerToken);
+
+        var sessionResp = await ownerClient.PostAsJsonAsync("/api/v1/copilot/sessions", new { title = "Stream Failure Test" });
+        Assert.Equal(HttpStatusCode.Created, sessionResp.StatusCode);
+        var session = (await sessionResp.Content.ReadFromJsonAsync<ChatSessionDto>(JsonWebOptions))!;
+
+        var sseEvents = await SendStreamAndParseSseAsync(
+            ownerClient,
+            $"/api/v1/copilot/sessions/{session.Id}/messages/stream",
+            new { message = "Thử nghiệm lỗi giữa chừng" });
+
+        Assert.Contains(sseEvents, e => e.Event == "status");
+        Assert.Contains(sseEvents, e => e.Event == "token");
+        var errorEvt = Assert.Single(sseEvents, e => e.Event == "error");
+        using var errDoc = JsonDocument.Parse(errorEvt.Data);
+        Assert.Equal("STREAM_FAILED", errDoc.RootElement.GetProperty("code").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(errDoc.RootElement.GetProperty("message").GetString()));
+    }
+
     private enum ScriptedMode
     {
         FullRichTurn,
         RagOnlyTurn,
         TextOnlyTurn
+    }
+
+    private sealed class MidStreamFailingLlmClient : IAgentLlmClient
+    {
+        public async IAsyncEnumerable<AgentLlmStreamChunk> StreamTurnAsync(
+            IReadOnlyList<AgentLlmMessage> messages,
+            Kernel kernel,
+            bool allowToolCalls,
+            [EnumeratorCancellation] CancellationToken ct = default)
+        {
+            yield return new AgentLlmStreamChunk(TextDelta: "Đang bắt đầu phản hồi...", ModelName: "failing-test-llm");
+            await Task.Yield();
+            throw new HttpRequestException("Upstream LLM gateway 502 Bad Gateway");
+        }
     }
 
     private sealed class ScriptedCopilotLlmClient : IAgentLlmClient

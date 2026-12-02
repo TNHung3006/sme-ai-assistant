@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.SemanticKernel;
+using Microsoft.SemanticKernel.ChatCompletion;
 using SmeAssistant.Modules.AiAgent.Contracts;
 using SmeAssistant.Modules.AiAgent.Domain;
 using SmeAssistant.Modules.AiAgent.Orchestration;
@@ -408,6 +409,108 @@ public sealed class AgentOrchestratorTests
         Assert.Equal("LOW_STOCK", doc.RootElement.GetProperty("anomalies")[0].GetProperty("ruleCode").GetString());
     }
 
+    [Fact]
+    public async Task SemanticKernelLlmClient_ExtractsStreamingTokenUsage_AndFallsBackToEstimateWhenOmitted()
+    {
+        var messages = new List<AgentLlmMessage>
+        {
+            new("system", "Bạn là trợ lý quản trị SME."),
+            new("user", "Doanh thu tháng này là bao nhiêu?")
+        };
+        var kernel = new Kernel();
+
+        // Case 1: Provider emits ChatTokenUsage in streaming metadata (e.g. final empty-content usage chunk)
+        var usageChatService = new StubChatCompletionService(
+        [
+            new StreamingChatMessageContent(AuthorRole.Assistant, "Doanh thu "),
+            new StreamingChatMessageContent(AuthorRole.Assistant, "là 100 triệu."),
+            new StreamingChatMessageContent(
+                AuthorRole.Assistant,
+                content: null,
+                metadata: new Dictionary<string, object?>
+                {
+                    ["Usage"] = OpenAI.Chat.OpenAIChatModelFactory.ChatTokenUsage(
+                        inputTokenCount: 145,
+                        outputTokenCount: 38,
+                        totalTokenCount: 183)
+                })
+        ]);
+
+        var clientWithUsage = new SemanticKernelAgentLlmClient(usageChatService, "gpt-4o-mini");
+        var usageChunks = new List<AgentLlmStreamChunk>();
+        await foreach (var chunk in clientWithUsage.StreamTurnAsync(messages, kernel, allowToolCalls: false))
+        {
+            usageChunks.Add(chunk);
+        }
+
+        Assert.Equal(145, usageChunks.Sum(c => c.PromptTokens));
+        Assert.Equal(38, usageChunks.Sum(c => c.CompletionTokens));
+
+        // Case 2: OpenAI-compatible provider omits streaming Usage metadata -> heuristic non-zero fallback
+        var noUsageChatService = new StubChatCompletionService(
+        [
+            new StreamingChatMessageContent(AuthorRole.Assistant, "Tổng doanh thu quý 1 đạt 250 triệu đồng.")
+        ]);
+
+        var clientWithoutUsage = new SemanticKernelAgentLlmClient(noUsageChatService, "compat-model");
+        var fallbackChunks = new List<AgentLlmStreamChunk>();
+        await foreach (var chunk in clientWithoutUsage.StreamTurnAsync(messages, kernel, allowToolCalls: false))
+        {
+            fallbackChunks.Add(chunk);
+        }
+
+        Assert.True(fallbackChunks.Sum(c => c.PromptTokens) > 0);
+        Assert.True(fallbackChunks.Sum(c => c.CompletionTokens) > 0);
+    }
+
+    [Fact]
+    public async Task Orchestrator_WhenToolReceivesMalformedArgumentTypeOrNullOptionalString_HandlesGracefullyWithoutCrashing()
+    {
+        var tenantId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var tenantContext = new MutableTenantContext();
+        tenantContext.SetContext(tenantId, userId, WorkspaceRoles.Owner);
+
+        await using var db = CreateInMemoryAiDb(tenantContext);
+        var session = new ChatSession
+        {
+            TenantId = tenantId,
+            UserId = userId,
+            Title = "Arg Edge Cases",
+            LastMessageAt = DateTimeOffset.UtcNow
+        };
+        db.ChatSessions.Add(session);
+        await db.SaveChangesAsync();
+
+        var llm = new JsonElementToolArgsLlmClient();
+        var orchestrator = CreateOrchestrator(
+            db,
+            tenantContext,
+            llm,
+            new StubHybridRagSearchService(Array.Empty<RagChunkHit>()),
+            new StubSafeTextToSqlExecutor(_ => throw new InvalidOperationException("Not called")),
+            new RecordingQuotaService(isAllowed: true));
+
+        var events = new List<AgentStreamEvent>();
+        await foreach (var evt in orchestrator.StreamReplyAsync(session.Id, "Vẽ biểu đồ kiểm tra tham số"))
+        {
+            events.Add(evt);
+        }
+
+        // 1st tool call had malformed JsonElement for `topK` ("not-an-int") -> must return { isError: true } to LLM instead of throwing!
+        Assert.NotEmpty(llm.CapturedToolResults);
+        using (var errDoc = JsonDocument.Parse(llm.CapturedToolResults[0]))
+        {
+            Assert.True(errDoc.RootElement.GetProperty("isError").GetBoolean());
+        }
+
+        // 2nd tool call had `"unitFormat": null` (JsonValueKind.Null) -> chart must succeed with UnitFormat == null (NOT "null"!)
+        var chartEvt = Assert.Single(events, e => e.EventType == AgentStreamEventTypes.Chart);
+        var chartPayload = Assert.IsType<ChartSpecPayload>(chartEvt.Payload);
+        Assert.Null(chartPayload.UnitFormat);
+        Assert.Contains(events, e => e.EventType == AgentStreamEventTypes.Done);
+    }
+
     private static AiAgentDbContext CreateInMemoryAiDb(ITenantContext tenantContext)
     {
         var options = new DbContextOptionsBuilder<AiAgentDbContext>()
@@ -618,5 +721,112 @@ public sealed class AgentOrchestratorTests
                     DateTimeOffset.UtcNow,
                     "CreatePurchaseRequest")
             ]);
+    }
+
+    private sealed class StubChatCompletionService : IChatCompletionService
+    {
+        private readonly IReadOnlyList<StreamingChatMessageContent> _updates;
+
+        public StubChatCompletionService(IReadOnlyList<StreamingChatMessageContent> updates)
+            => _updates = updates;
+
+        public IReadOnlyDictionary<string, object?> Attributes { get; } = new Dictionary<string, object?>();
+
+        public Task<IReadOnlyList<Microsoft.SemanticKernel.ChatMessageContent>> GetChatMessageContentsAsync(
+            ChatHistory chatHistory,
+            PromptExecutionSettings? executionSettings = null,
+            Kernel? kernel = null,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public async IAsyncEnumerable<StreamingChatMessageContent> GetStreamingChatMessageContentsAsync(
+            ChatHistory chatHistory,
+            PromptExecutionSettings? executionSettings = null,
+            Kernel? kernel = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            foreach (var update in _updates)
+            {
+                yield return update;
+            }
+
+            await Task.CompletedTask;
+        }
+    }
+
+    private sealed class JsonElementToolArgsLlmClient : IAgentLlmClient
+    {
+        public List<string> CapturedToolResults { get; } = [];
+
+        public async IAsyncEnumerable<AgentLlmStreamChunk> StreamTurnAsync(
+            IReadOnlyList<AgentLlmMessage> messages,
+            Kernel kernel,
+            bool allowToolCalls,
+            [EnumeratorCancellation] CancellationToken ct = default)
+        {
+            foreach (var toolMsg in messages.Where(m => m.Role == "tool" && !string.IsNullOrEmpty(m.Content)))
+            {
+                if (!CapturedToolResults.Contains(toolMsg.Content!))
+                {
+                    CapturedToolResults.Add(toolMsg.Content!);
+                }
+            }
+
+            var toolCount = messages.Count(m => m.Role == "tool");
+            if (toolCount == 0)
+            {
+                using var doc = JsonDocument.Parse("""{"query":"test","topK":"not-an-int"}""");
+                yield return new AgentLlmStreamChunk(ToolCalls:
+                [
+                    new AgentToolCallRequest(
+                        "call_bad_int",
+                        "SearchInternalDocuments",
+                        "search_internal_documents",
+                        new Dictionary<string, object?>
+                        {
+                            ["query"] = doc.RootElement.GetProperty("query").Clone(),
+                            ["topK"] = doc.RootElement.GetProperty("topK").Clone()
+                        })
+                ]);
+                yield break;
+            }
+
+            if (toolCount == 1)
+            {
+                using var doc = JsonDocument.Parse("""
+                {
+                    "chartType": "bar",
+                    "title": "Kiểm tra unitFormat null",
+                    "xAxis": ["T1", "T2"],
+                    "series": [{ "name": "Số đơn", "data": [10, 20] }],
+                    "unitFormat": null
+                }
+                """);
+                yield return new AgentLlmStreamChunk(ToolCalls:
+                [
+                    new AgentToolCallRequest(
+                        "call_null_opt",
+                        "BuildChartSpec",
+                        "build_chart_spec",
+                        new Dictionary<string, object?>
+                        {
+                            ["chartType"] = doc.RootElement.GetProperty("chartType").Clone(),
+                            ["title"] = doc.RootElement.GetProperty("title").Clone(),
+                            ["xAxis"] = doc.RootElement.GetProperty("xAxis").Clone(),
+                            ["series"] = doc.RootElement.GetProperty("series").Clone(),
+                            ["unitFormat"] = doc.RootElement.GetProperty("unitFormat").Clone()
+                        })
+                ]);
+                yield break;
+            }
+
+            yield return new AgentLlmStreamChunk(
+                TextDelta: "Hoàn tất xử lý tham số.",
+                PromptTokens: 25,
+                CompletionTokens: 10,
+                ModelName: "json-arg-test");
+
+            await Task.CompletedTask;
+        }
     }
 }

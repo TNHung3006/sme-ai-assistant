@@ -50,6 +50,7 @@ public sealed class AgentOrchestrator : IAgentOrchestrator
     public const int SlidingWindowTurns = 10;
     public const int SlidingWindowMaxMessages = SlidingWindowTurns * 2;
     public const string DefaultSessionTitle = "Cuộc trò chuyện mới";
+    private const string StreamFailureMessage = "Đã xảy ra lỗi khi xử lý phản hồi từ trợ lý AI. Vui lòng thử lại.";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -306,9 +307,42 @@ public sealed class AgentOrchestrator : IAgentOrchestrator
             var iterationText = new StringBuilder();
             var requestedToolCalls = new List<AgentToolCallRequest>();
 
-            await foreach (var chunk in _llmClient.StreamTurnAsync(messages, kernel, allowToolsThisPass, ct)
-                               .ConfigureAwait(false))
+            await using var passEnumerator = _llmClient
+                .StreamTurnAsync(messages, kernel, allowToolsThisPass, ct)
+                .GetAsyncEnumerator(ct);
+
+            while (true)
             {
+                bool movedNext;
+                var streamFailed = false;
+                try
+                {
+                    movedNext = await passEnumerator.MoveNextAsync().ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception)
+                {
+                    movedNext = false;
+                    streamFailed = true;
+                }
+
+                if (streamFailed)
+                {
+                    yield return new AgentStreamEvent(
+                        AgentStreamEventTypes.Error,
+                        new AgentErrorPayload("STREAM_FAILED", StreamFailureMessage));
+                    yield break;
+                }
+
+                if (!movedNext)
+                {
+                    break;
+                }
+
+                var chunk = passEnumerator.Current;
                 if (!string.IsNullOrEmpty(chunk.ModelName))
                 {
                     modelName = chunk.ModelName;
@@ -378,9 +412,42 @@ public sealed class AgentOrchestrator : IAgentOrchestrator
                 "system",
                 "Đã đạt giới hạn tối đa 5 lượt gọi công cụ. KHÔNG được gọi thêm bất kỳ công cụ nào. Hãy tổng hợp câu trả lời cuối cùng bằng tiếng Việt dựa trên các dữ liệu đã thu thập."));
 
-            await foreach (var chunk in _llmClient.StreamTurnAsync(messages, kernel, allowToolCalls: false, ct)
-                               .ConfigureAwait(false))
+            await using var synthesisEnumerator = _llmClient
+                .StreamTurnAsync(messages, kernel, allowToolCalls: false, ct)
+                .GetAsyncEnumerator(ct);
+
+            while (true)
             {
+                bool movedNext;
+                var streamFailed = false;
+                try
+                {
+                    movedNext = await synthesisEnumerator.MoveNextAsync().ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception)
+                {
+                    movedNext = false;
+                    streamFailed = true;
+                }
+
+                if (streamFailed)
+                {
+                    yield return new AgentStreamEvent(
+                        AgentStreamEventTypes.Error,
+                        new AgentErrorPayload("STREAM_FAILED", StreamFailureMessage));
+                    yield break;
+                }
+
+                if (!movedNext)
+                {
+                    break;
+                }
+
+                var chunk = synthesisEnumerator.Current;
                 if (!string.IsNullOrEmpty(chunk.ModelName))
                 {
                     modelName = chunk.ModelName;
@@ -412,28 +479,49 @@ public sealed class AgentOrchestrator : IAgentOrchestrator
         var userNow = _timeProvider.GetUtcNow();
         var assistantNow = userNow.AddTicks(1);
 
-        var assistantMessage = await PersistTurnMessagesAsync(
-            tenantId,
-            sessionId,
-            trimmedPrompt,
-            finalReplyText,
-            collector,
-            totalToolCallsExecuted,
-            userNow,
-            assistantNow,
-            ct).ConfigureAwait(false);
-
-        await _quotaService.RecordUsageAsync(
-            new AiUsageRecord(
+        ChatMessage? assistantMessage = null;
+        var persistenceFailed = false;
+        try
+        {
+            assistantMessage = await PersistTurnMessagesAsync(
                 tenantId,
-                userId,
-                "CopilotChat",
-                modelName,
-                totalPromptTokens,
-                totalCompletionTokens,
-                0,
-                0m),
-            ct).ConfigureAwait(false);
+                sessionId,
+                trimmedPrompt,
+                finalReplyText,
+                collector,
+                totalToolCallsExecuted,
+                userNow,
+                assistantNow,
+                ct).ConfigureAwait(false);
+
+            await _quotaService.RecordUsageAsync(
+                new AiUsageRecord(
+                    tenantId,
+                    userId,
+                    "CopilotChat",
+                    modelName,
+                    totalPromptTokens,
+                    totalCompletionTokens,
+                    0,
+                    0m),
+                ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            persistenceFailed = true;
+        }
+
+        if (persistenceFailed || assistantMessage is null)
+        {
+            yield return new AgentStreamEvent(
+                AgentStreamEventTypes.Error,
+                new AgentErrorPayload("STREAM_FAILED", StreamFailureMessage));
+            yield break;
+        }
 
         yield return new AgentStreamEvent(
             AgentStreamEventTypes.Done,
@@ -530,20 +618,20 @@ public sealed class AgentOrchestrator : IAgentOrchestrator
             .Where(p => !string.IsNullOrWhiteSpace(p.Name))
             .ToDictionary(p => p.Name, p => p.ParameterType, StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (key, rawVal) in toolCall.Arguments)
-        {
-            if (rawVal is JsonElement jsonElem && paramTypes.TryGetValue(key, out var targetType) && targetType is not null)
-            {
-                args[key] = ConvertJsonElement(jsonElem, targetType);
-            }
-            else
-            {
-                args[key] = rawVal;
-            }
-        }
-
         try
         {
+            foreach (var (key, rawVal) in toolCall.Arguments)
+            {
+                if (rawVal is JsonElement jsonElem && paramTypes.TryGetValue(key, out var targetType) && targetType is not null)
+                {
+                    args[key] = ConvertJsonElement(jsonElem, targetType);
+                }
+                else
+                {
+                    args[key] = rawVal;
+                }
+            }
+
             var result = await function.InvokeAsync(kernel, args, ct).ConfigureAwait(false);
             return result.GetValue<string>() ?? JsonSerializer.Serialize(result.GetValue<object?>(), JsonOptions);
         }
@@ -563,6 +651,16 @@ public sealed class AgentOrchestrator : IAgentOrchestrator
 
     private static object? ConvertJsonElement(JsonElement elem, Type targetType)
     {
+        if (elem.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        {
+            if (!targetType.IsValueType || Nullable.GetUnderlyingType(targetType) is not null)
+            {
+                return null;
+            }
+
+            throw new JsonException($"Cannot convert null JSON value to non-nullable type '{targetType.Name}'.");
+        }
+
         if (targetType == typeof(string))
         {
             return elem.ValueKind == JsonValueKind.String ? elem.GetString() : elem.GetRawText();

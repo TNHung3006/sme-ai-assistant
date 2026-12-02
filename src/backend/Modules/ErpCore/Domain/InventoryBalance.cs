@@ -8,6 +8,7 @@ public sealed class InventoryBalance : TenantScopedEntity
     public Guid ProductId { get; set; }
     public decimal QtyOnHand { get; set; }
     public decimal QtyReserved { get; set; }
+    public long Version { get; set; } = 1;
 
     public decimal QtyAvailable => QtyOnHand - QtyReserved;
 

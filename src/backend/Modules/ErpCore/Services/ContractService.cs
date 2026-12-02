@@ -113,7 +113,7 @@ public sealed class ContractService : IContractService
         var contractNoLower = contractNo.ToLowerInvariant();
         var now = _timeProvider.GetUtcNow();
 
-        var created = await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
+        var created = await ErpServiceHelpers.ExecuteWithConcurrencyRetryAsync(_db, tenantId, async token =>
         {
             var exists = await _db.Contracts
                 .AnyAsync(c => c.TenantId == tenantId && c.ContractNo.ToLower() == contractNoLower, token)
@@ -141,9 +141,13 @@ public sealed class ContractService : IContractService
             };
 
             _db.Contracts.Add(contract);
-            await _db.SaveChangesAsync(token).ConfigureAwait(false);
-            return Result<Contract>.Success(contract);
-        }, ct).ConfigureAwait(false);
+            return await ErpServiceHelpers.SaveUniqueAsync(
+                _db,
+                contract,
+                "CONTRACT_NO_EXISTS",
+                $"Contract number '{contractNo}' already exists.",
+                token).ConfigureAwait(false);
+        }, maxAttempts: 5, retryOnUniqueViolation: false, ct).ConfigureAwait(false);
 
         if (created.IsFailure || created.Value is null)
         {
@@ -176,6 +180,11 @@ public sealed class ContractService : IContractService
             return Result<ContractDto>.Failure("FORBIDDEN_ROLE", "Only Owner or Accountant can update contracts.");
         }
 
+        if (string.IsNullOrWhiteSpace(request.Status))
+        {
+            return Result<ContractDto>.Failure("INVALID_CONTRACT_STATUS", "Contract status must be Active, ExpiringSoon, Expired, or Terminated.");
+        }
+
         var status = request.Status.Trim();
         var validationError = ValidateContractFields(
             request.ContractNo,
@@ -195,7 +204,7 @@ public sealed class ContractService : IContractService
         var contractNoLower = contractNo.ToLowerInvariant();
         var now = _timeProvider.GetUtcNow();
 
-        var updated = await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
+        var updated = await ErpServiceHelpers.ExecuteWithConcurrencyRetryAsync(_db, tenantId, async token =>
         {
             var contract = await _db.Contracts
                 .FirstOrDefaultAsync(c => c.Id == id && c.TenantId == tenantId, token)
@@ -225,9 +234,13 @@ public sealed class ContractService : IContractService
             contract.DocumentId = request.DocumentId;
             contract.UpdatedAt = now;
 
-            await _db.SaveChangesAsync(token).ConfigureAwait(false);
-            return Result<Contract>.Success(contract);
-        }, ct).ConfigureAwait(false);
+            return await ErpServiceHelpers.SaveUniqueAsync(
+                _db,
+                contract,
+                "CONTRACT_NO_EXISTS",
+                $"Contract number '{contractNo}' already exists.",
+                token).ConfigureAwait(false);
+        }, maxAttempts: 5, retryOnUniqueViolation: false, ct).ConfigureAwait(false);
 
         if (updated.IsFailure || updated.Value is null)
         {
@@ -316,7 +329,7 @@ public sealed class ContractService : IContractService
             return ("INVALID_NAME", "Contract title is required.");
         }
 
-        if (!CounterpartyTypes.All.Contains(counterpartyType.Trim()))
+        if (string.IsNullOrWhiteSpace(counterpartyType) || !CounterpartyTypes.All.Contains(counterpartyType.Trim()))
         {
             return ("INVALID_COUNTERPARTY_TYPE", "CounterpartyType must be Customer, Supplier, or Partner.");
         }
@@ -336,7 +349,7 @@ public sealed class ContractService : IContractService
             return ("INVALID_PRICE", "Contract value cannot be negative.");
         }
 
-        if (!ContractStatuses.All.Contains(status))
+        if (string.IsNullOrWhiteSpace(status) || !ContractStatuses.All.Contains(status.Trim()))
         {
             return ("INVALID_CONTRACT_STATUS", "Contract status must be Active, ExpiringSoon, Expired, or Terminated.");
         }

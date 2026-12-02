@@ -122,7 +122,7 @@ public sealed class CatalogService : ICatalogService
         var skuLower = sku.ToLowerInvariant();
         var now = _timeProvider.GetUtcNow();
 
-        var created = await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
+        var created = await ErpServiceHelpers.ExecuteWithConcurrencyRetryAsync(_db, tenantId, async token =>
         {
             var skuExists = await _db.Products
                 .AnyAsync(p => p.TenantId == tenantId && p.Sku.ToLower() == skuLower, token)
@@ -152,9 +152,13 @@ public sealed class CatalogService : ICatalogService
             };
 
             _db.Products.Add(product);
-            await _db.SaveChangesAsync(token).ConfigureAwait(false);
-            return Result<Product>.Success(product);
-        }, ct).ConfigureAwait(false);
+            return await ErpServiceHelpers.SaveUniqueAsync(
+                _db,
+                product,
+                "PRODUCT_SKU_EXISTS",
+                $"Product SKU '{sku}' already exists.",
+                token).ConfigureAwait(false);
+        }, maxAttempts: 5, retryOnUniqueViolation: false, ct).ConfigureAwait(false);
 
         if (created.IsFailure || created.Value is null)
         {
@@ -205,7 +209,7 @@ public sealed class CatalogService : ICatalogService
         var skuLower = sku.ToLowerInvariant();
         var now = _timeProvider.GetUtcNow();
 
-        var updated = await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
+        var updated = await ErpServiceHelpers.ExecuteWithConcurrencyRetryAsync(_db, tenantId, async token =>
         {
             var product = await _db.Products
                 .FirstOrDefaultAsync(p => p.Id == id && p.TenantId == tenantId, token)
@@ -239,9 +243,13 @@ public sealed class CatalogService : ICatalogService
             product.ExternalRefId = ErpServiceHelpers.NormalizeOptional(request.ExternalRefId);
             product.UpdatedAt = now;
 
-            await _db.SaveChangesAsync(token).ConfigureAwait(false);
-            return Result<Product>.Success(product);
-        }, ct).ConfigureAwait(false);
+            return await ErpServiceHelpers.SaveUniqueAsync(
+                _db,
+                product,
+                "PRODUCT_SKU_EXISTS",
+                $"Product SKU '{sku}' already exists.",
+                token).ConfigureAwait(false);
+        }, maxAttempts: 5, retryOnUniqueViolation: false, ct).ConfigureAwait(false);
 
         if (updated.IsFailure || updated.Value is null)
         {
@@ -375,7 +383,7 @@ public sealed class CatalogService : ICatalogService
         var codeLower = code.ToLowerInvariant();
         var now = _timeProvider.GetUtcNow();
 
-        var created = await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
+        var created = await ErpServiceHelpers.ExecuteWithConcurrencyRetryAsync(_db, tenantId, async token =>
         {
             var codeExists = await _db.Warehouses
                 .AnyAsync(w => w.TenantId == tenantId && w.Code.ToLower() == codeLower, token)
@@ -402,9 +410,13 @@ public sealed class CatalogService : ICatalogService
             };
 
             _db.Warehouses.Add(warehouse);
-            await _db.SaveChangesAsync(token).ConfigureAwait(false);
-            return Result<Warehouse>.Success(warehouse);
-        }, ct).ConfigureAwait(false);
+            return await ErpServiceHelpers.SaveUniqueAsync(
+                _db,
+                warehouse,
+                "WAREHOUSE_CODE_EXISTS",
+                $"Warehouse code '{code}' already exists.",
+                token).ConfigureAwait(false);
+        }, maxAttempts: 5, retryOnUniqueViolation: false, ct).ConfigureAwait(false);
 
         if (created.IsFailure || created.Value is null)
         {
@@ -447,7 +459,7 @@ public sealed class CatalogService : ICatalogService
         var codeLower = code.ToLowerInvariant();
         var now = _timeProvider.GetUtcNow();
 
-        var updated = await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
+        var updated = await ErpServiceHelpers.ExecuteWithConcurrencyRetryAsync(_db, tenantId, async token =>
         {
             var warehouse = await _db.Warehouses
                 .FirstOrDefaultAsync(w => w.Id == id && w.TenantId == tenantId, token)
@@ -476,9 +488,13 @@ public sealed class CatalogService : ICatalogService
             warehouse.IsDefault = request.IsDefault;
             warehouse.UpdatedAt = now;
 
-            await _db.SaveChangesAsync(token).ConfigureAwait(false);
-            return Result<Warehouse>.Success(warehouse);
-        }, ct).ConfigureAwait(false);
+            return await ErpServiceHelpers.SaveUniqueAsync(
+                _db,
+                warehouse,
+                "WAREHOUSE_CODE_EXISTS",
+                $"Warehouse code '{code}' already exists.",
+                token).ConfigureAwait(false);
+        }, maxAttempts: 5, retryOnUniqueViolation: false, ct).ConfigureAwait(false);
 
         if (updated.IsFailure || updated.Value is null)
         {
@@ -675,7 +691,7 @@ public sealed class CatalogService : ICatalogService
 
         var now = _timeProvider.GetUtcNow();
 
-        var adjusted = await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
+        var adjusted = await ErpServiceHelpers.ExecuteWithConcurrencyRetryAsync(_db, tenantId, async token =>
         {
             var warehouse = await _db.Warehouses
                 .AsNoTracking()
@@ -695,10 +711,7 @@ public sealed class CatalogService : ICatalogService
                 return Result<InventoryBalanceDto>.Failure("PRODUCT_NOT_FOUND", "Product was not found.");
             }
 
-            var balance = await _db.InventoryBalances
-                .FirstOrDefaultAsync(
-                    b => b.TenantId == tenantId && b.WarehouseId == warehouse.Id && b.ProductId == product.Id,
-                    token)
+            var balance = await LoadInventoryBalanceForUpdateAsync(tenantId, warehouse.Id, product.Id, token)
                 .ConfigureAwait(false);
 
             var currentOnHand = balance?.QtyOnHand ?? 0m;
@@ -721,6 +734,7 @@ public sealed class CatalogService : ICatalogService
                     ProductId = product.Id,
                     QtyOnHand = newOnHand,
                     QtyReserved = 0m,
+                    Version = 1L,
                     CreatedAt = now,
                     UpdatedAt = now
                 };
@@ -729,6 +743,7 @@ public sealed class CatalogService : ICatalogService
             else
             {
                 balance.QtyOnHand = newOnHand;
+                balance.Version += 1L;
                 balance.UpdatedAt = now;
             }
 
@@ -764,7 +779,7 @@ public sealed class CatalogService : ICatalogService
                 balance.QtyReserved,
                 balance.QtyAvailable,
                 balance.UpdatedAt));
-        }, ct).ConfigureAwait(false);
+        }, maxAttempts: 12, retryOnUniqueViolation: true, ct).ConfigureAwait(false);
 
         if (adjusted.IsSuccess && adjusted.Value is not null)
         {
@@ -839,7 +854,7 @@ public sealed class CatalogService : ICatalogService
         var codeLower = code.ToLowerInvariant();
         var now = _timeProvider.GetUtcNow();
 
-        var created = await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
+        var created = await ErpServiceHelpers.ExecuteWithConcurrencyRetryAsync(_db, tenantId, async token =>
         {
             var exists = await _db.Customers
                 .AnyAsync(c => c.TenantId == tenantId && c.Code.ToLower() == codeLower, token)
@@ -864,9 +879,13 @@ public sealed class CatalogService : ICatalogService
             };
 
             _db.Customers.Add(customer);
-            await _db.SaveChangesAsync(token).ConfigureAwait(false);
-            return Result<Customer>.Success(customer);
-        }, ct).ConfigureAwait(false);
+            return await ErpServiceHelpers.SaveUniqueAsync(
+                _db,
+                customer,
+                "CUSTOMER_CODE_EXISTS",
+                $"Customer code '{code}' already exists.",
+                token).ConfigureAwait(false);
+        }, maxAttempts: 5, retryOnUniqueViolation: false, ct).ConfigureAwait(false);
 
         if (created.IsFailure || created.Value is null)
         {
@@ -909,7 +928,7 @@ public sealed class CatalogService : ICatalogService
         var codeLower = code.ToLowerInvariant();
         var now = _timeProvider.GetUtcNow();
 
-        var updated = await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
+        var updated = await ErpServiceHelpers.ExecuteWithConcurrencyRetryAsync(_db, tenantId, async token =>
         {
             var customer = await _db.Customers
                 .FirstOrDefaultAsync(c => c.Id == id && c.TenantId == tenantId, token)
@@ -936,9 +955,13 @@ public sealed class CatalogService : ICatalogService
             customer.ExternalRefId = ErpServiceHelpers.NormalizeOptional(request.ExternalRefId);
             customer.UpdatedAt = now;
 
-            await _db.SaveChangesAsync(token).ConfigureAwait(false);
-            return Result<Customer>.Success(customer);
-        }, ct).ConfigureAwait(false);
+            return await ErpServiceHelpers.SaveUniqueAsync(
+                _db,
+                customer,
+                "CUSTOMER_CODE_EXISTS",
+                $"Customer code '{code}' already exists.",
+                token).ConfigureAwait(false);
+        }, maxAttempts: 5, retryOnUniqueViolation: false, ct).ConfigureAwait(false);
 
         if (updated.IsFailure || updated.Value is null)
         {
@@ -1071,7 +1094,7 @@ public sealed class CatalogService : ICatalogService
         var codeLower = code.ToLowerInvariant();
         var now = _timeProvider.GetUtcNow();
 
-        var created = await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
+        var created = await ErpServiceHelpers.ExecuteWithConcurrencyRetryAsync(_db, tenantId, async token =>
         {
             var exists = await _db.Suppliers
                 .AnyAsync(s => s.TenantId == tenantId && s.Code.ToLower() == codeLower, token)
@@ -1095,9 +1118,13 @@ public sealed class CatalogService : ICatalogService
             };
 
             _db.Suppliers.Add(supplier);
-            await _db.SaveChangesAsync(token).ConfigureAwait(false);
-            return Result<Supplier>.Success(supplier);
-        }, ct).ConfigureAwait(false);
+            return await ErpServiceHelpers.SaveUniqueAsync(
+                _db,
+                supplier,
+                "SUPPLIER_CODE_EXISTS",
+                $"Supplier code '{code}' already exists.",
+                token).ConfigureAwait(false);
+        }, maxAttempts: 5, retryOnUniqueViolation: false, ct).ConfigureAwait(false);
 
         if (created.IsFailure || created.Value is null)
         {
@@ -1140,7 +1167,7 @@ public sealed class CatalogService : ICatalogService
         var codeLower = code.ToLowerInvariant();
         var now = _timeProvider.GetUtcNow();
 
-        var updated = await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
+        var updated = await ErpServiceHelpers.ExecuteWithConcurrencyRetryAsync(_db, tenantId, async token =>
         {
             var supplier = await _db.Suppliers
                 .FirstOrDefaultAsync(s => s.Id == id && s.TenantId == tenantId, token)
@@ -1166,9 +1193,13 @@ public sealed class CatalogService : ICatalogService
             supplier.ExternalRefId = ErpServiceHelpers.NormalizeOptional(request.ExternalRefId);
             supplier.UpdatedAt = now;
 
-            await _db.SaveChangesAsync(token).ConfigureAwait(false);
-            return Result<Supplier>.Success(supplier);
-        }, ct).ConfigureAwait(false);
+            return await ErpServiceHelpers.SaveUniqueAsync(
+                _db,
+                supplier,
+                "SUPPLIER_CODE_EXISTS",
+                $"Supplier code '{code}' already exists.",
+                token).ConfigureAwait(false);
+        }, maxAttempts: 5, retryOnUniqueViolation: false, ct).ConfigureAwait(false);
 
         if (updated.IsFailure || updated.Value is null)
         {
@@ -1232,6 +1263,36 @@ public sealed class CatalogService : ICatalogService
         }
 
         return result;
+    }
+
+    private async Task<InventoryBalance?> LoadInventoryBalanceForUpdateAsync(
+        Guid tenantId,
+        Guid warehouseId,
+        Guid productId,
+        CancellationToken ct)
+    {
+        if (_db.Database.IsNpgsql())
+        {
+            var lockedRows = await _db.InventoryBalances
+                .FromSqlInterpolated($"""
+                    SELECT id, tenant_id, warehouse_id, product_id, qty_on_hand, qty_reserved, version, created_at, updated_at
+                    FROM inventory_balances
+                    WHERE tenant_id = {tenantId}
+                      AND warehouse_id = {warehouseId}
+                      AND product_id = {productId}
+                    FOR UPDATE
+                    """)
+                .IgnoreQueryFilters()
+                .ToListAsync(ct)
+                .ConfigureAwait(false);
+            return lockedRows.FirstOrDefault();
+        }
+
+        return await _db.InventoryBalances
+            .FirstOrDefaultAsync(
+                b => b.TenantId == tenantId && b.WarehouseId == warehouseId && b.ProductId == productId,
+                ct)
+            .ConfigureAwait(false);
     }
 
     private async Task ClearExistingDefaultWarehouseAsync(

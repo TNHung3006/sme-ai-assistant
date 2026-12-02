@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Hosting;
@@ -762,6 +763,240 @@ public sealed class CatalogAndRbacProjectionTests
         var productsB = await ownerBClient.GetFromJsonAsync<List<ProductFinancialDto>>("/api/v1/erp/products");
         Assert.NotNull(productsB);
         Assert.Empty(productsB);
+    }
+
+    [Fact]
+    public async Task ContractEndpoints_WhenStatusOrCounterpartyTypeIsNullOrOmitted_ReturnsBadRequestNot500()
+    {
+        await using var app = new ErpTestFactory();
+        await app.InitializeAsync();
+        var tenantA = await app.BootstrapTenantWithAllRolesAsync("Contract Validation", "contract-val");
+        using var ownerClient = app.CreateAuthorizedClient(tenantA.OwnerToken);
+
+        // Create with omitted counterpartyType -> 400 INVALID_COUNTERPARTY_TYPE
+        using var omittedCounterpartyCreate = new StringContent("""
+            {
+              "contractNo": "HD-NULL-01",
+              "title": "Missing Counterparty",
+              "counterpartyName": "Công ty X",
+              "startDate": "2026-01-01",
+              "endDate": "2026-12-31",
+              "contractValue": 1000
+            }
+            """, Encoding.UTF8, "application/json");
+        var respCreateOmitted = await ownerClient.PostAsync("/api/v1/erp/contracts", omittedCounterpartyCreate);
+        Assert.Equal(HttpStatusCode.BadRequest, respCreateOmitted.StatusCode);
+        var createOmittedJson = await respCreateOmitted.Content.ReadAsStringAsync();
+        Assert.Contains("INVALID_COUNTERPARTY_TYPE", createOmittedJson, StringComparison.Ordinal);
+
+        // Create with explicit null counterpartyType -> 400 INVALID_COUNTERPARTY_TYPE
+        using var nullCounterpartyCreate = new StringContent("""
+            {
+              "contractNo": "HD-NULL-02",
+              "title": "Null Counterparty",
+              "counterpartyType": null,
+              "counterpartyName": "Công ty X",
+              "startDate": "2026-01-01",
+              "endDate": "2026-12-31",
+              "contractValue": 1000
+            }
+            """, Encoding.UTF8, "application/json");
+        var respCreateNull = await ownerClient.PostAsync("/api/v1/erp/contracts", nullCounterpartyCreate);
+        Assert.Equal(HttpStatusCode.BadRequest, respCreateNull.StatusCode);
+
+        // Create valid contract to test PUT validation
+        var validResp = await ownerClient.PostAsJsonAsync("/api/v1/erp/contracts", new
+        {
+            contractNo = "HD-VALID-01",
+            title = "Valid Contract",
+            counterpartyType = CounterpartyTypes.Customer,
+            counterpartyName = "Công ty Y",
+            startDate = "2026-01-01",
+            endDate = "2026-12-31",
+            contractValue = 5000m
+        });
+        Assert.Equal(HttpStatusCode.Created, validResp.StatusCode);
+        var contract = await validResp.Content.ReadFromJsonAsync<ContractDto>();
+        Assert.NotNull(contract);
+
+        // PUT with omitted status -> 400 INVALID_CONTRACT_STATUS (never 500)
+        using var omittedStatusUpdate = new StringContent("""
+            {
+              "contractNo": "HD-VALID-01",
+              "title": "Updated Title",
+              "counterpartyType": "Customer",
+              "counterpartyName": "Công ty Y",
+              "startDate": "2026-01-01",
+              "endDate": "2026-12-31",
+              "contractValue": 5000
+            }
+            """, Encoding.UTF8, "application/json");
+        var respPutOmittedStatus = await ownerClient.PutAsync($"/api/v1/erp/contracts/{contract.Id}", omittedStatusUpdate);
+        Assert.Equal(HttpStatusCode.BadRequest, respPutOmittedStatus.StatusCode);
+        Assert.Contains("INVALID_CONTRACT_STATUS", await respPutOmittedStatus.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // PUT with explicit null status -> 400 INVALID_CONTRACT_STATUS
+        using var nullStatusUpdate = new StringContent("""
+            {
+              "contractNo": "HD-VALID-01",
+              "title": "Updated Title",
+              "counterpartyType": "Customer",
+              "counterpartyName": "Công ty Y",
+              "startDate": "2026-01-01",
+              "endDate": "2026-12-31",
+              "contractValue": 5000,
+              "status": null
+            }
+            """, Encoding.UTF8, "application/json");
+        var respPutNullStatus = await ownerClient.PutAsync($"/api/v1/erp/contracts/{contract.Id}", nullStatusUpdate);
+        Assert.Equal(HttpStatusCode.BadRequest, respPutNullStatus.StatusCode);
+
+        // PUT with explicit null counterpartyType -> 400 INVALID_COUNTERPARTY_TYPE
+        using var nullCounterpartyUpdate = new StringContent("""
+            {
+              "contractNo": "HD-VALID-01",
+              "title": "Updated Title",
+              "counterpartyType": null,
+              "counterpartyName": "Công ty Y",
+              "startDate": "2026-01-01",
+              "endDate": "2026-12-31",
+              "contractValue": 5000,
+              "status": "Active"
+            }
+            """, Encoding.UTF8, "application/json");
+        var respPutNullCounterparty = await ownerClient.PutAsync($"/api/v1/erp/contracts/{contract.Id}", nullCounterpartyUpdate);
+        Assert.Equal(HttpStatusCode.BadRequest, respPutNullCounterparty.StatusCode);
+        Assert.Contains("INVALID_COUNTERPARTY_TYPE", await respPutNullCounterparty.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AdjustInventory_ConcurrentRequests_OnWalSqlite_PreservesAllUpdatesAndPreventsNegativeStock()
+    {
+        await using var app = new ErpTestFactory();
+        await app.InitializeAsync();
+        var tenantA = await app.BootstrapTenantWithAllRolesAsync("Concurrency Co", "conc-co");
+
+        using var ownerClient = app.CreateAuthorizedClient(tenantA.OwnerToken);
+        var prodResp = await ownerClient.PostAsJsonAsync("/api/v1/erp/products", new
+        {
+            sku = "CONC-01",
+            name = "Sản phẩm đồng thời",
+            unit = "Cái",
+            costPrice = 50_000m,
+            salePrice = 80_000m
+        });
+        Assert.Equal(HttpStatusCode.Created, prodResp.StatusCode);
+        var product = (await prodResp.Content.ReadFromJsonAsync<ProductFinancialDto>())!;
+
+        var warehouses = (await ownerClient.GetFromJsonAsync<List<WarehouseDto>>("/api/v1/erp/warehouses"))!;
+        var mainWh = Assert.Single(warehouses);
+
+        // 8 concurrent +10 adjustments starting from NO existing InventoryBalance row -> all 8 must succeed with final qty = 80
+        var positiveTasks = Enumerable.Range(0, 8).Select(async _ =>
+        {
+            using var client = app.CreateAuthorizedClient(tenantA.WarehouseToken);
+            return await client.PostAsJsonAsync("/api/v1/erp/inventory/adjustments", new
+            {
+                warehouseId = mainWh.Id,
+                productId = product.Id,
+                qtyDelta = 10m
+            });
+        }).ToArray();
+
+        var positiveResponses = await Task.WhenAll(positiveTasks);
+        Assert.All(positiveResponses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+
+        var balancesAfterAdd = (await ownerClient.GetFromJsonAsync<List<InventoryBalanceDto>>("/api/v1/erp/inventory"))!;
+        var balanceAfterAdd = Assert.Single(balancesAfterAdd);
+        Assert.Equal(80m, balanceAfterAdd.QtyOnHand);
+
+        // 2 concurrent -50 adjustments from qty 80 -> exactly 1 succeeds (leaving 30) and 1 fails with 409 Conflict (never negative)
+        var deductTasks = Enumerable.Range(0, 2).Select(async _ =>
+        {
+            using var client = app.CreateAuthorizedClient(tenantA.WarehouseToken);
+            return await client.PostAsJsonAsync("/api/v1/erp/inventory/adjustments", new
+            {
+                warehouseId = mainWh.Id,
+                productId = product.Id,
+                qtyDelta = -50m
+            });
+        }).ToArray();
+
+        var deductResponses = await Task.WhenAll(deductTasks);
+        Assert.Single(deductResponses, r => r.StatusCode == HttpStatusCode.OK);
+        Assert.Single(deductResponses, r => r.StatusCode == HttpStatusCode.Conflict);
+
+        var finalBalances = (await ownerClient.GetFromJsonAsync<List<InventoryBalanceDto>>("/api/v1/erp/inventory"))!;
+        var finalBalance = Assert.Single(finalBalances);
+        Assert.Equal(30m, finalBalance.QtyOnHand);
+
+        var txns = (await ownerClient.GetFromJsonAsync<List<InventoryTransactionFinancialDto>>("/api/v1/erp/inventory/transactions"))!;
+        Assert.Equal(9, txns.Count);
+        Assert.Equal(30m, txns.Sum(t => t.QtyDelta));
+
+        // Verify InventoryBalance.Version optimistic concurrency token rejects stale concurrent updates
+        using var scope1 = app.Services.CreateScope();
+        using var scope2 = app.Services.CreateScope();
+        scope1.ServiceProvider.GetRequiredService<MutableTenantContext>().SetContext(tenantA.TenantId, Guid.NewGuid(), WorkspaceRoles.Owner);
+        scope2.ServiceProvider.GetRequiredService<MutableTenantContext>().SetContext(tenantA.TenantId, Guid.NewGuid(), WorkspaceRoles.Owner);
+
+        var db1 = scope1.ServiceProvider.GetRequiredService<ErpDbContext>();
+        var db2 = scope2.ServiceProvider.GetRequiredService<ErpDbContext>();
+
+        var b1 = await db1.InventoryBalances.SingleAsync(b => b.Id == finalBalance.Id);
+        var b2 = await db2.InventoryBalances.SingleAsync(b => b.Id == finalBalance.Id);
+
+        b1.QtyOnHand += 5m;
+        b1.Version += 1L;
+        await db1.SaveChangesAsync();
+
+        b2.QtyOnHand += 7m;
+        b2.Version += 1L;
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => db2.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task CreateProduct_ConcurrentDuplicateSku_ReturnsOneCreatedAndOneConflict()
+    {
+        await using var app = new ErpTestFactory();
+        await app.InitializeAsync();
+        var tenantA = await app.BootstrapTenantWithAllRolesAsync("Dup Race Co", "dup-race");
+
+        var createProductTasks = Enumerable.Range(0, 4).Select(async _ =>
+        {
+            using var client = app.CreateAuthorizedClient(tenantA.OwnerToken);
+            return await client.PostAsJsonAsync("/api/v1/erp/products", new
+            {
+                sku = "RACE-SKU-01",
+                name = "Concurrent SKU",
+                unit = "Cái",
+                costPrice = 10_000m,
+                salePrice = 20_000m
+            });
+        }).ToArray();
+
+        var productResponses = await Task.WhenAll(createProductTasks);
+        Assert.Single(productResponses, r => r.StatusCode == HttpStatusCode.Created);
+        Assert.Equal(3, productResponses.Count(r => r.StatusCode == HttpStatusCode.Conflict));
+
+        var createContractTasks = Enumerable.Range(0, 4).Select(async _ =>
+        {
+            using var client = app.CreateAuthorizedClient(tenantA.OwnerToken);
+            return await client.PostAsJsonAsync("/api/v1/erp/contracts", new
+            {
+                contractNo = "HD-RACE-01",
+                title = "Concurrent Contract",
+                counterpartyType = CounterpartyTypes.Customer,
+                counterpartyName = "Khách hàng Race",
+                startDate = "2026-01-01",
+                endDate = "2026-12-31",
+                contractValue = 100_000m
+            });
+        }).ToArray();
+
+        var contractResponses = await Task.WhenAll(createContractTasks);
+        Assert.Single(contractResponses, r => r.StatusCode == HttpStatusCode.Created);
+        Assert.Equal(3, contractResponses.Count(r => r.StatusCode == HttpStatusCode.Conflict));
     }
 
     private static readonly JsonSerializerOptions JsonWebOptions = new(JsonSerializerDefaults.Web);

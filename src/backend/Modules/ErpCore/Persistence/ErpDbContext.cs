@@ -129,6 +129,7 @@ public sealed class ErpDbContext : DbContext
             entity.Property(e => e.ProductId).HasColumnName("product_id").IsRequired();
             entity.Property(e => e.QtyOnHand).HasColumnName("qty_on_hand").HasPrecision(18, 4).IsRequired();
             entity.Property(e => e.QtyReserved).HasColumnName("qty_reserved").HasPrecision(18, 4).IsRequired();
+            entity.Property(e => e.Version).HasColumnName("version").IsConcurrencyToken().IsRequired();
             entity.Ignore(e => e.QtyAvailable);
 
             entity.HasIndex(e => new { e.TenantId, e.WarehouseId, e.ProductId }).IsUnique();

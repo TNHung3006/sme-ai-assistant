@@ -235,15 +235,17 @@ public sealed class PostgresBootstrapTests
         {
             await interceptor.TransactionStartedAsync(connection, null!, tx);
 
-            await using var settingCmd = new NpgsqlCommand(
+            await using (var settingCmd = new NpgsqlCommand(
                 "SELECT current_setting('app.current_tenant_id', true), current_setting('app.current_user_id', true), current_setting('app.current_role', true);",
                 connection,
-                tx);
-            await using var reader = await settingCmd.ExecuteReaderAsync();
-            Assert.True(await reader.ReadAsync());
-            Assert.Equal(expectedTenantId.ToString("D"), reader.GetString(0));
-            Assert.Equal(expectedUserId.ToString("D"), reader.GetString(1));
-            Assert.Equal("Owner", reader.GetString(2));
+                tx))
+            await using (var reader = await settingCmd.ExecuteReaderAsync())
+            {
+                Assert.True(await reader.ReadAsync());
+                Assert.Equal(expectedTenantId.ToString("D"), reader.GetString(0));
+                Assert.Equal(expectedUserId.ToString("D"), reader.GetString(1));
+                Assert.Equal("Owner", reader.GetString(2));
+            }
 
             await tx.CommitAsync();
         }

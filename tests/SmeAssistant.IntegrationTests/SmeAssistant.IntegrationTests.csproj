@@ -32,6 +32,7 @@
     <ProjectReference Include="..\..\src\backend\Modules\IdentityTenancy\IdentityTenancy.csproj" />
     <ProjectReference Include="..\..\src\backend\Modules\ErpCore\ErpCore.csproj" />
     <ProjectReference Include="..\..\src\backend\SmeAssistant.Api\SmeAssistant.Api.csproj" />
+    <ProjectReference Include="..\..\src\backend\Modules\DocumentRag\DocumentRag.csproj" />
   </ItemGroup>
 
 </Project>

@@ -41,11 +41,12 @@ internal static class EndpointResultExtensions
                 => StatusCodes.Status401Unauthorized,
             "TENANT_ACCESS_DENIED" or "TENANT_INACTIVE" or "USER_INACTIVE" or "NO_ACTIVE_WORKSPACE" or "MEMBERSHIP_REVOKED"
                 or "TENANT_CONTEXT_MISSING" or "FORBIDDEN_ROLE" or "COST_PRICE_FORBIDDEN" or "UNIT_COST_FORBIDDEN"
+                or "DOCUMENT_ACCESS_DENIED"
                 => StatusCodes.Status403Forbidden,
             "TENANT_NOT_FOUND" or "MEMBERSHIP_NOT_FOUND" or "INVITATION_NOT_FOUND"
                 or "PRODUCT_NOT_FOUND" or "WAREHOUSE_NOT_FOUND" or "CUSTOMER_NOT_FOUND" or "SUPPLIER_NOT_FOUND" or "CONTRACT_NOT_FOUND"
                 or "ORDER_NOT_FOUND" or "INVOICE_NOT_FOUND" or "PURCHASE_REQUEST_NOT_FOUND" or "GOODS_RECEIPT_NOT_FOUND"
-                or "IMPORT_JOB_NOT_FOUND"
+                or "IMPORT_JOB_NOT_FOUND" or "DOCUMENT_NOT_FOUND" or "VERSION_GROUP_NOT_FOUND"
                 => StatusCodes.Status404NotFound,
             "TENANT_SLUG_EXISTS" or "INVITATION_ALREADY_ACCEPTED" or "LAST_OWNER_PROTECTED"
                 or "PRODUCT_SKU_EXISTS" or "PRODUCT_IN_USE" or "WAREHOUSE_CODE_EXISTS" or "WAREHOUSE_IN_USE"

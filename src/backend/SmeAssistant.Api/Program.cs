@@ -10,6 +10,8 @@ using SmeAssistant.Api.Authorization;
 using SmeAssistant.Api.Endpoints;
 using SmeAssistant.Api.Middleware;
 using SmeAssistant.Api.Stubs;
+using SmeAssistant.Modules.DocumentRag.Persistence;
+using SmeAssistant.Modules.DocumentRag.Services;
 using SmeAssistant.Modules.ErpCore.Persistence;
 using SmeAssistant.Modules.ErpCore.Services;
 using SmeAssistant.Modules.IdentityTenancy.Persistence;
@@ -21,6 +23,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddDefaultModuleStubs();
 builder.Services.AddIdentityTenancyModule(builder.Configuration, builder.Environment);
 builder.Services.AddErpCoreModule();
+builder.Services.AddDocumentRagModule(builder.Configuration);
 
 static (bool UseInMemory, bool UseSqlite, string? ConnectionString) ResolveDatabaseMode(
     IConfiguration configuration,
@@ -60,13 +63,14 @@ static void ConfigureAppDbContext(IServiceProvider sp, DbContextOptionsBuilder o
             throw new InvalidOperationException("ConnectionStrings:DefaultConnection must be configured for PostgreSQL.");
         }
 
-        opts.UseNpgsql(connectionString);
+        opts.UseNpgsql(connectionString, npgsql => npgsql.UseVector());
         opts.AddInterceptors(sp.GetRequiredService<TenantSessionInterceptor>());
     }
 }
 
 builder.Services.AddDbContext<IdentityDbContext>(ConfigureAppDbContext);
 builder.Services.AddDbContext<ErpDbContext>(ConfigureAppDbContext);
+builder.Services.AddDbContext<DocumentRagDbContext>(ConfigureAppDbContext);
 
 builder.Services.AddHangfire((sp, config) =>
 {
@@ -113,6 +117,7 @@ app.MapWorkspaceMemberEndpoints();
 app.MapErpCatalogEndpoints();
 app.MapErpTransactionEndpoints();
 app.MapImportEndpoints();
+app.MapDocumentEndpoints();
 
 app.Run();
 

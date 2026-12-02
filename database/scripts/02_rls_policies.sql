@@ -260,3 +260,61 @@ CREATE POLICY tenant_isolation_import_jobs ON import_jobs
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON import_jobs TO app_rw_role;
 REVOKE ALL ON import_jobs FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+
+-- 7. DocumentRag tenant-scoped tables, Vietnamese unaccent FTS & pgvector HNSW indexes
+ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE documents FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_documents ON documents;
+CREATE POLICY tenant_isolation_documents ON documents
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE document_chunks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE document_chunks FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_document_chunks ON document_chunks;
+CREATE POLICY tenant_isolation_document_chunks ON document_chunks
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON documents, document_chunks TO app_rw_role;
+REVOKE ALL ON documents, document_chunks FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+
+CREATE OR REPLACE FUNCTION fn_vietnamese_unaccent(p_input text)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+PARALLEL SAFE
+AS $$
+    SELECT unaccent('unaccent', COALESCE(p_input, ''));
+$$;
+
+ALTER TABLE document_chunks ADD COLUMN IF NOT EXISTS search_tsv tsvector;
+
+CREATE OR REPLACE FUNCTION fn_document_chunks_update_tsv()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    NEW.search_tsv :=
+        setweight(to_tsvector('simple', fn_vietnamese_unaccent(COALESCE(NEW.section_title, ''))), 'A') ||
+        setweight(to_tsvector('simple', fn_vietnamese_unaccent(COALESCE(NEW.content, ''))), 'B');
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_document_chunks_search_tsv ON document_chunks;
+CREATE TRIGGER trg_document_chunks_search_tsv
+    BEFORE INSERT OR UPDATE OF section_title, content ON document_chunks
+    FOR EACH ROW
+    EXECUTE FUNCTION fn_document_chunks_update_tsv();
+
+CREATE INDEX IF NOT EXISTS ix_document_chunks_search_tsv_gin
+    ON document_chunks USING gin (search_tsv);
+
+CREATE INDEX IF NOT EXISTS ix_document_chunks_embedding_hnsw
+    ON document_chunks USING hnsw (embedding vector_cosine_ops)
+    WITH (m = 16, ef_construction = 64);

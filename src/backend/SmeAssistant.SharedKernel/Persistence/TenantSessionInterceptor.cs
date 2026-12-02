@@ -5,7 +5,7 @@ using SmeAssistant.SharedKernel.Tenancy;
 
 namespace SmeAssistant.SharedKernel.Persistence;
 
-public sealed class TenantSessionInterceptor : DbTransactionInterceptor
+public class TenantSessionInterceptor : DbTransactionInterceptor
 {
     public const string SetSessionContextSql =
         "SELECT set_config('app.current_tenant_id', @tenant_id, true), " +
@@ -94,11 +94,10 @@ public sealed class TenantSessionInterceptor : DbTransactionInterceptor
     }
 
     private bool ShouldApply(DbConnection? connection)
-        => _tenantContext.TenantId.HasValue && IsNpgsqlConnection(connection);
+        => _tenantContext.TenantId.HasValue && connection is not null && IsSupportedConnection(connection);
 
-    private static bool IsNpgsqlConnection(DbConnection? connection)
-        => connection is not null &&
-           string.Equals(connection.GetType().Namespace, "Npgsql", StringComparison.Ordinal);
+    protected virtual bool IsSupportedConnection(DbConnection connection)
+        => string.Equals(connection.GetType().Namespace, "Npgsql", StringComparison.Ordinal);
 
     private void ApplyTenantContext(DbConnection connection, DbTransaction transaction)
     {

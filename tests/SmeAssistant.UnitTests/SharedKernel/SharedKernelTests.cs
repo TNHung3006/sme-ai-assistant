@@ -49,29 +49,59 @@ public sealed class SharedKernelTests
     }
 
     [Fact]
+    public async Task TenantSessionInterceptor_ActiveExecutionPath_SetsLocalSessionConfigOnAllTransactionHooks()
+    {
+        var tenantId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        var userId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var ctx = new MutableTenantContext();
+        ctx.SetContext(tenantId, userId, WorkspaceRoles.Accountant);
+
+        var interceptor = new TestableTenantSessionInterceptor(ctx);
+        using var conn = new FakeDbConnection();
+        await using var tx = new FakeDbTransaction(conn);
+
+        Assert.Same(tx, interceptor.TransactionStarted(conn, null!, tx));
+        Assert.Same(tx, await interceptor.TransactionStartedAsync(conn, null!, tx));
+        Assert.Same(tx, interceptor.TransactionUsed(conn, null!, tx));
+        Assert.Same(tx, await interceptor.TransactionUsedAsync(conn, null!, tx));
+
+        Assert.Equal(4, conn.ExecutedCommands.Count);
+        Assert.Equal([false, true, false, true], conn.ExecutedCommands.Select(c => c.IsAsync));
+
+        foreach (var executed in conn.ExecutedCommands)
+        {
+            Assert.Equal(TenantSessionInterceptor.SetSessionContextSql, executed.CommandText);
+            Assert.Same(tx, executed.Transaction);
+            Assert.Equal(3, executed.Parameters.Count);
+
+            Assert.Equal((DbType.String, tenantId.ToString("D")), executed.Parameters["@tenant_id"]);
+            Assert.Equal((DbType.String, userId.ToString("D")), executed.Parameters["@user_id"]);
+            Assert.Equal((DbType.String, WorkspaceRoles.Accountant), executed.Parameters["@role"]);
+        }
+    }
+
+    [Fact]
     public async Task TenantSessionInterceptor_WhenNonNpgsqlConnectionOrNullTenant_SafelyNoOps()
     {
         var ctx = new MutableTenantContext();
         var interceptor = new TenantSessionInterceptor(ctx);
-        using var conn = new NonNpgsqlDbConnection();
+        using var conn = new FakeDbConnection();
         await using var tx = new FakeDbTransaction(conn);
 
-        // Null TenantId -> no-op even on TransactionStarted / TransactionStartedAsync
-        var result1 = interceptor.TransactionStarted(conn, null!, tx);
-        Assert.Same(tx, result1);
-        var asyncResult1 = await interceptor.TransactionStartedAsync(conn, null!, tx);
-        Assert.Same(tx, asyncResult1);
-        Assert.Equal(0, conn.CommandsExecuted);
+        // Null TenantId -> no-op even on TransactionStarted / TransactionStartedAsync / TransactionUsed / TransactionUsedAsync
+        Assert.Same(tx, interceptor.TransactionStarted(conn, null!, tx));
+        Assert.Same(tx, await interceptor.TransactionStartedAsync(conn, null!, tx));
+        Assert.Same(tx, interceptor.TransactionUsed(conn, null!, tx));
+        Assert.Same(tx, await interceptor.TransactionUsedAsync(conn, null!, tx));
+        Assert.Empty(conn.ExecutedCommands);
 
         // Non-Npgsql connection with TenantId set -> safely no-ops
         ctx.SetContext(Guid.NewGuid(), Guid.NewGuid(), WorkspaceRoles.SalesStaff);
-        var result2 = interceptor.TransactionStarted(conn, null!, tx);
-        Assert.Same(tx, result2);
-        var result3 = interceptor.TransactionUsed(conn, null!, tx);
-        Assert.Same(tx, result3);
-        var asyncResult2 = await interceptor.TransactionStartedAsync(conn, null!, tx);
-        Assert.Same(tx, asyncResult2);
-        Assert.Equal(0, conn.CommandsExecuted);
+        Assert.Same(tx, interceptor.TransactionStarted(conn, null!, tx));
+        Assert.Same(tx, interceptor.TransactionUsed(conn, null!, tx));
+        Assert.Same(tx, await interceptor.TransactionStartedAsync(conn, null!, tx));
+        Assert.Same(tx, await interceptor.TransactionUsedAsync(conn, null!, tx));
+        Assert.Empty(conn.ExecutedCommands);
     }
 
     [Fact]
@@ -145,9 +175,21 @@ public sealed class SharedKernelTests
 
     private sealed class TestEntity : TenantScopedEntity;
 
-    private sealed class NonNpgsqlDbConnection : DbConnection
+    private sealed class TestableTenantSessionInterceptor(ITenantContext tenantContext)
+        : TenantSessionInterceptor(tenantContext)
     {
-        public int CommandsExecuted { get; private set; }
+        protected override bool IsSupportedConnection(DbConnection connection) => connection is FakeDbConnection;
+    }
+
+    private sealed record ExecutedCommandSnapshot(
+        string CommandText,
+        DbTransaction? Transaction,
+        IReadOnlyDictionary<string, (DbType DbType, object? Value)> Parameters,
+        bool IsAsync);
+
+    private sealed class FakeDbConnection : DbConnection
+    {
+        public List<ExecutedCommandSnapshot> ExecutedCommands { get; } = [];
         [System.Diagnostics.CodeAnalysis.AllowNull]
         public override string ConnectionString { get; set; } = string.Empty;
         public override string Database => "Fake";
@@ -159,7 +201,7 @@ public sealed class SharedKernelTests
         public override void Close() { }
         public override void Open() { }
         protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) => new FakeDbTransaction(this);
-        protected override DbCommand CreateDbCommand() => new CountingDbCommand(() => CommandsExecuted++);
+        protected override DbCommand CreateDbCommand() => new RecordingDbCommand(ExecutedCommands.Add);
     }
 
     private sealed class FakeDbTransaction(DbConnection connection) : DbTransaction
@@ -170,7 +212,7 @@ public sealed class SharedKernelTests
         public override void Rollback() { }
     }
 
-    private sealed class CountingDbCommand(Action onExecute) : DbCommand
+    private sealed class RecordingDbCommand(Action<ExecutedCommandSnapshot> onExecute) : DbCommand
     {
         private readonly EmptyParams _params = new();
         [System.Diagnostics.CodeAnalysis.AllowNull]
@@ -184,11 +226,26 @@ public sealed class SharedKernelTests
         protected override DbTransaction? DbTransaction { get; set; }
 
         public override void Cancel() { }
+
         public override int ExecuteNonQuery()
         {
-            onExecute();
+            RecordExecution(isAsync: false);
             return 0;
         }
+
+        public override Task<int> ExecuteNonQueryAsync(CancellationToken cancellationToken)
+        {
+            RecordExecution(isAsync: true);
+            return Task.FromResult(0);
+        }
+
+        private void RecordExecution(bool isAsync)
+        {
+            var snapshot = _params.Cast<DbParameter>()
+                .ToDictionary(p => p.ParameterName, p => (p.DbType, p.Value));
+            onExecute(new ExecutedCommandSnapshot(CommandText, DbTransaction, snapshot, isAsync));
+        }
+
         public override object? ExecuteScalar() => null;
         public override void Prepare() { }
         protected override DbParameter CreateDbParameter() => new DummyParam();

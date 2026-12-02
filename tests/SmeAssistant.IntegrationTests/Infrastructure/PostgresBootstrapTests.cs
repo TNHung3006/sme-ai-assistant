@@ -223,6 +223,38 @@ public sealed class PostgresBootstrapTests
                 new[] { "ai_ro_accountant", "ai_ro_owner", "ai_ro_sales", "ai_ro_warehouse" },
                 memberships);
         }
+
+        // Verify TenantSessionInterceptor sets local PostgreSQL session settings inside live Npgsql transactions
+        var expectedTenantId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        var expectedUserId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var tenantContext = new MutableTenantContext();
+        tenantContext.SetContext(expectedTenantId, expectedUserId, "Owner");
+        var interceptor = new TenantSessionInterceptor(tenantContext);
+
+        await using (var tx = await connection.BeginTransactionAsync())
+        {
+            await interceptor.TransactionStartedAsync(connection, null!, tx);
+
+            await using var settingCmd = new NpgsqlCommand(
+                "SELECT current_setting('app.current_tenant_id', true), current_setting('app.current_user_id', true), current_setting('app.current_role', true);",
+                connection,
+                tx);
+            await using var reader = await settingCmd.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(expectedTenantId.ToString("D"), reader.GetString(0));
+            Assert.Equal(expectedUserId.ToString("D"), reader.GetString(1));
+            Assert.Equal("Owner", reader.GetString(2));
+
+            await tx.CommitAsync();
+        }
+
+        await using (var postCommitCmd = new NpgsqlCommand(
+            "SELECT NULLIF(current_setting('app.current_tenant_id', true), '');",
+            connection))
+        {
+            var postCommitTenant = await postCommitCmd.ExecuteScalarAsync();
+            Assert.True(postCommitTenant is null || postCommitTenant is DBNull);
+        }
     }
 
     private sealed class RecordingDbCommand : DbCommand

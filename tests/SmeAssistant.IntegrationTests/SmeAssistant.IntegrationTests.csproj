@@ -15,8 +15,10 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.11" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.11" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
     <PackageReference Include="Npgsql" Version="8.0.6" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="8.0.11" />
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.0.0" />
     <PackageReference Include="xunit" Version="2.9.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
@@ -27,6 +29,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\backend\SmeAssistant.SharedKernel\SmeAssistant.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\src\backend\Modules\IdentityTenancy\IdentityTenancy.csproj" />
     <ProjectReference Include="..\..\src\backend\SmeAssistant.Api\SmeAssistant.Api.csproj" />
   </ItemGroup>
 

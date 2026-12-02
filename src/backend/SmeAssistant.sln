@@ -1,4 +1,4 @@
-
+﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
@@ -12,6 +12,10 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmeAssistant.UnitTests", "..\..\tests\SmeAssistant.UnitTests\SmeAssistant.UnitTests.csproj", "{A1B2C3D4-0003-4000-8000-000000000003}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmeAssistant.IntegrationTests", "..\..\tests\SmeAssistant.IntegrationTests\SmeAssistant.IntegrationTests.csproj", "{A1B2C3D4-0004-4000-8000-000000000004}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "modules", "modules", "{9426AD38-31A2-4FE1-A804-7A123671E8C6}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IdentityTenancy", "Modules\IdentityTenancy\IdentityTenancy.csproj", "{D1A6B80E-D2B3-4607-A0D6-86BB8BD2740D}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -35,6 +39,10 @@ Global
 		{A1B2C3D4-0004-4000-8000-000000000004}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{A1B2C3D4-0004-4000-8000-000000000004}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{A1B2C3D4-0004-4000-8000-000000000004}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D1A6B80E-D2B3-4607-A0D6-86BB8BD2740D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D1A6B80E-D2B3-4607-A0D6-86BB8BD2740D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D1A6B80E-D2B3-4607-A0D6-86BB8BD2740D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D1A6B80E-D2B3-4607-A0D6-86BB8BD2740D}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -42,5 +50,6 @@ Global
 	GlobalSection(NestedProjects) = preSolution
 		{A1B2C3D4-0003-4000-8000-000000000003} = {A1B2C3D4-0000-4000-8000-000000000099}
 		{A1B2C3D4-0004-4000-8000-000000000004} = {A1B2C3D4-0000-4000-8000-000000000099}
+		{D1A6B80E-D2B3-4607-A0D6-86BB8BD2740D} = {9426AD38-31A2-4FE1-A804-7A123671E8C6}
 	EndGlobalSection
 EndGlobal

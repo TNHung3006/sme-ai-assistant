@@ -122,6 +122,7 @@ app.MapErpCatalogEndpoints();
 app.MapErpTransactionEndpoints();
 app.MapImportEndpoints();
 app.MapDocumentEndpoints();
+app.MapCopilotChatEndpoints();
 
 app.Run();
 

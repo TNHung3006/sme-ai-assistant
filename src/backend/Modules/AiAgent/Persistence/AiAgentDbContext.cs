@@ -29,8 +29,11 @@ public sealed class AiAgentDbContext : DbContext
     }
 
     public Guid? CurrentTenantId => _tenantContext.TenantId;
+    public Guid? CurrentUserId => _tenantContext.UserId;
 
     public DbSet<AiQueryLog> AiQueryLogs => Set<AiQueryLog>();
+    public DbSet<ChatSession> ChatSessions => Set<ChatSession>();
+    public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
 
     public async Task<T> ExecuteInTransactionAsync<T>(
         Func<CancellationToken, Task<T>> action,
@@ -104,6 +107,60 @@ public sealed class AiAgentDbContext : DbContext
             entity.HasIndex(e => new { e.TenantId, e.CreatedAt });
             entity.HasIndex(e => new { e.TenantId, e.Status });
             entity.HasIndex(e => new { e.TenantId, e.UserId });
+        });
+
+        modelBuilder.Entity<ChatSession>(entity =>
+        {
+            entity.ToTable("chat_sessions");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.TenantId).HasColumnName("tenant_id").IsRequired();
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at").IsRequired();
+            entity.Property(e => e.UpdatedAt).HasColumnName("updated_at").IsRequired();
+            entity.Property(e => e.UserId).HasColumnName("user_id").IsRequired();
+            entity.Property(e => e.Title).HasColumnName("title").HasMaxLength(255).IsRequired();
+            entity.Property(e => e.LastMessageAt).HasColumnName("last_message_at").IsRequired();
+
+            entity.HasIndex(e => e.TenantId);
+            entity.HasIndex(e => new { e.TenantId, e.UserId, e.LastMessageAt });
+            entity.HasQueryFilter(e =>
+                CurrentTenantId.HasValue &&
+                e.TenantId == CurrentTenantId.GetValueOrDefault() &&
+                CurrentUserId.HasValue &&
+                e.UserId == CurrentUserId.GetValueOrDefault());
+        });
+
+        modelBuilder.Entity<ChatMessage>(entity =>
+        {
+            entity.ToTable("chat_messages");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.TenantId).HasColumnName("tenant_id").IsRequired();
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at").IsRequired();
+            entity.Property(e => e.UpdatedAt).HasColumnName("updated_at").IsRequired();
+            entity.Property(e => e.SessionId).HasColumnName("session_id").IsRequired();
+            entity.Property(e => e.Role).HasColumnName("role").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.Content).HasColumnName("content").IsRequired();
+            entity.Property(e => e.CitationsJson).HasColumnName("citations_json");
+            entity.Property(e => e.TableAndSqlJson).HasColumnName("table_and_sql_json");
+            entity.Property(e => e.ChartSpecJson).HasColumnName("chart_spec_json");
+            entity.Property(e => e.ProposalJson).HasColumnName("proposal_json");
+            entity.Property(e => e.ToolCallsCount).HasColumnName("tool_calls_count").IsRequired();
+
+            entity.HasIndex(e => e.TenantId);
+            entity.HasIndex(e => new { e.TenantId, e.SessionId, e.CreatedAt });
+
+            entity.HasOne(e => e.Session)
+                .WithMany(s => s.Messages)
+                .HasForeignKey(e => e.SessionId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasQueryFilter(e =>
+                CurrentTenantId.HasValue &&
+                e.TenantId == CurrentTenantId.GetValueOrDefault() &&
+                CurrentUserId.HasValue &&
+                e.Session != null &&
+                e.Session.UserId == CurrentUserId.GetValueOrDefault());
         });
 
         if (string.Equals(Database.ProviderName, "Microsoft.EntityFrameworkCore.Sqlite", StringComparison.Ordinal))

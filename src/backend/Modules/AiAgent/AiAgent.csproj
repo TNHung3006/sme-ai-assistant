@@ -13,11 +13,13 @@
 
   <ItemGroup>
     <PackageReference Include="Dapper" Version="2.0.123" />
+    <PackageReference Include="Microsoft.SemanticKernel" Version="1.82.0" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="8.0.11" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\SmeAssistant.SharedKernel\SmeAssistant.SharedKernel.csproj" />
+    <ProjectReference Include="..\DocumentRag\DocumentRag.csproj" />
   </ItemGroup>
 
 </Project>

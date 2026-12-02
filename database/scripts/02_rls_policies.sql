@@ -331,3 +331,25 @@ CREATE POLICY tenant_isolation_ai_query_logs ON ai_query_logs
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON ai_query_logs TO app_rw_role;
 REVOKE ALL ON ai_query_logs FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+
+-- 9. AiAgent Copilot chat sessions & messages
+ALTER TABLE chat_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE chat_sessions FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_chat_sessions ON chat_sessions;
+CREATE POLICY tenant_isolation_chat_sessions ON chat_sessions
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE chat_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE chat_messages FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_chat_messages ON chat_messages;
+CREATE POLICY tenant_isolation_chat_messages ON chat_messages
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON chat_sessions, chat_messages TO app_rw_role;
+REVOKE ALL ON chat_sessions, chat_messages FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;

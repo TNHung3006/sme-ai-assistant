@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using SmeAssistant.Modules.IdentityTenancy.Domain;
@@ -152,6 +153,10 @@ public sealed class TenantContextMiddleware
                     .ConfigureAwait(false);
                 return;
             }
+
+            Activity.Current?.SetTag("sme.tenant_id", tenantId.Value);
+            Activity.Current?.SetTag("sme.user_id", user.Id);
+            Activity.Current?.SetTag("sme.role", jwtRole);
 
             await _next(context).ConfigureAwait(false);
         }

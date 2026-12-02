@@ -12,6 +12,7 @@ using SmeAssistant.Modules.DocumentRag.Contracts;
 using SmeAssistant.Modules.DocumentRag.Services;
 using SmeAssistant.SharedKernel.Common;
 using SmeAssistant.SharedKernel.Contracts;
+using SmeAssistant.SharedKernel.Diagnostics;
 using SmeAssistant.SharedKernel.Tenancy;
 
 namespace SmeAssistant.Modules.AiAgent.Orchestration;
@@ -229,6 +230,11 @@ public sealed class AgentOrchestrator : IAgentOrchestrator
                 new AgentErrorPayload("TENANT_CONTEXT_MISSING", "Thiếu ngữ cảnh doanh nghiệp hoặc người dùng."));
             yield break;
         }
+
+        using var activity = SmeAssistantDiagnostics.ActivitySource.StartActivity("Copilot.StreamReply");
+        activity?.SetTag("tenant.id", tenantId);
+        activity?.SetTag("session.id", sessionId);
+        activity?.SetTag("workspace.role", workspaceRole);
 
         if (string.IsNullOrWhiteSpace(userPrompt))
         {

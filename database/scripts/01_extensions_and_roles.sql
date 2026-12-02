@@ -94,3 +94,8 @@ GRANT USAGE ON SCHEMA public TO app_rw_role, analytics_view_owner, ai_connector,
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+
+-- 7. Dedicated Hangfire schema isolated from AI read-only roles
+CREATE SCHEMA IF NOT EXISTS hangfire;
+GRANT USAGE, CREATE ON SCHEMA hangfire TO app_rw_role;
+REVOKE ALL ON SCHEMA hangfire FROM PUBLIC, ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.SemanticKernel;
+using SmeAssistant.Api.Extensions;
 using SmeAssistant.Modules.AiAgent.Orchestration;
 using SmeAssistant.Modules.AnomalyAutomation.Authorization;
 using SmeAssistant.Modules.AnomalyAutomation.Contracts;
@@ -233,7 +234,7 @@ public static class ApprovalEndpoints
                 polishedBody,
                 modelName,
                 usedFallback));
-        });
+        }).RequireRateLimiting(RateLimitingPolicies.AiCopilotLimit);
 
         app.MapGet("/api/v1/audit-logs", async (
             [FromQuery] Guid? tenantId,

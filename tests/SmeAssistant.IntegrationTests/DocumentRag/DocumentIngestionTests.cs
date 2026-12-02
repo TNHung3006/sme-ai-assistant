@@ -17,6 +17,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using SmeAssistant.Modules.AiAgent.Persistence;
 using SmeAssistant.Modules.AnomalyAutomation.Persistence;
 using SmeAssistant.Modules.DocumentRag.Contracts;
 using SmeAssistant.Modules.DocumentRag.Domain;
@@ -569,6 +570,9 @@ public sealed class DocumentIngestionTests
 
             var ragDb = scope.ServiceProvider.GetRequiredService<DocumentRagDbContext>();
             await ragDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
+
+            var aiDb = scope.ServiceProvider.GetRequiredService<AiAgentDbContext>();
+            await aiDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
 
             var anomalyDb = scope.ServiceProvider.GetRequiredService<AnomalyAutomationDbContext>();
             await anomalyDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();

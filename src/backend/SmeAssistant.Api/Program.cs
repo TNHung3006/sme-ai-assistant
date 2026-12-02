@@ -8,6 +8,7 @@ using Hangfire.Storage;
 using Microsoft.EntityFrameworkCore;
 using SmeAssistant.Api.Authorization;
 using SmeAssistant.Api.Endpoints;
+using SmeAssistant.Api.Extensions;
 using SmeAssistant.Api.Middleware;
 using SmeAssistant.Api.Stubs;
 using SmeAssistant.Modules.AiAgent.Persistence;
@@ -26,12 +27,14 @@ using SmeAssistant.SharedKernel.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.AddAppObservability();
 builder.Services.AddDefaultModuleStubs();
 builder.Services.AddIdentityTenancyModule(builder.Configuration, builder.Environment);
 builder.Services.AddErpCoreModule();
 builder.Services.AddDocumentRagModule(builder.Configuration);
 builder.Services.AddAiAgentModule(builder.Configuration);
 builder.Services.AddAnomalyAutomationModule(builder.Configuration);
+builder.Services.AddAppRateLimiting(builder.Configuration);
 builder.Services.AddSignalR();
 
 static (bool UseInMemory, bool UseSqlite, string? ConnectionString) ResolveDatabaseMode(
@@ -110,6 +113,7 @@ var app = builder.Build();
 app.UseAuthentication();
 app.UseMiddleware<TenantContextMiddleware>();
 app.UseAuthorization();
+app.UseRateLimiter();
 
 app.UseHangfireDashboard("/hangfire", new DashboardOptions
 {
@@ -132,6 +136,7 @@ app.MapImportEndpoints();
 app.MapExternalSyncEndpoints();
 app.MapDocumentEndpoints();
 app.MapCopilotChatEndpoints();
+app.MapAiUsageEndpoints();
 app.MapApprovalEndpoints();
 app.MapAnomalyEndpoints();
 app.MapHub<AlertsHub>("/hubs/alerts");

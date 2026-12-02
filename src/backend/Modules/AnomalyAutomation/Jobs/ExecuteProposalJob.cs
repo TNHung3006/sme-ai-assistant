@@ -1,5 +1,6 @@
 using Hangfire;
 using SmeAssistant.Modules.AnomalyAutomation.Services;
+using SmeAssistant.SharedKernel.Diagnostics;
 
 namespace SmeAssistant.Modules.AnomalyAutomation.Jobs;
 
@@ -25,6 +26,11 @@ public sealed class ExecuteProposalJob
     /// to guarantee at-most-once execution even after network timeouts.
     /// </summary>
     [AutomaticRetry(Attempts = 0)]
-    public Task ExecuteAsync(Guid tenantId, Guid proposalId, CancellationToken ct = default)
-        => _workflowService.ExecuteApprovedProposalAsync(tenantId, proposalId, ct);
+    public async Task ExecuteAsync(Guid tenantId, Guid proposalId, CancellationToken ct = default)
+    {
+        using var activity = SmeAssistantDiagnostics.ActivitySource.StartActivity("Hangfire.ExecuteProposal");
+        activity?.SetTag("tenant.id", tenantId);
+        activity?.SetTag("proposal.id", proposalId);
+        await _workflowService.ExecuteApprovedProposalAsync(tenantId, proposalId, ct).ConfigureAwait(false);
+    }
 }

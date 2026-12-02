@@ -7,6 +7,7 @@ using SmeAssistant.Modules.DocumentRag.Domain;
 using SmeAssistant.Modules.DocumentRag.Persistence;
 using SmeAssistant.Modules.DocumentRag.Services;
 using SmeAssistant.SharedKernel.Contracts;
+using SmeAssistant.SharedKernel.Diagnostics;
 using SmeAssistant.SharedKernel.Tenancy;
 
 namespace SmeAssistant.Modules.DocumentRag.Jobs;
@@ -51,6 +52,10 @@ public sealed class IndexDocumentJob
     [AutomaticRetry(Attempts = 0)]
     public async Task ExecuteAsync(Guid tenantId, Guid documentId, CancellationToken ct = default)
     {
+        using var activity = SmeAssistantDiagnostics.ActivitySource.StartActivity("Hangfire.IndexDocument");
+        activity?.SetTag("tenant.id", tenantId);
+        activity?.SetTag("document.id", documentId);
+
         var startNow = _timeProvider.GetUtcNow();
 
         var docSnapshot = await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
@@ -92,6 +97,14 @@ public sealed class IndexDocumentJob
                 .ConfigureAwait(false);
 
             chunks = _chunker.Chunk(parsed);
+
+            var preEmbedQuota = await _quotaService.CheckAvailableAsync(tenantId, ct).ConfigureAwait(false);
+            if (!preEmbedQuota.IsAllowed)
+            {
+                throw new QuotaExceededException(
+                    preEmbedQuota.BlockReason ?? "Doanh nghiệp đã đạt 100% hạn mức token AI hàng tháng.");
+            }
+
             embeddedChunks = new List<(TextChunk, float[])>(chunks.Count);
 
             foreach (var chunk in chunks)

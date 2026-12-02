@@ -536,3 +536,48 @@ $$;
 
 REVOKE ALL ON FUNCTION fn_lookup_api_sync_key_by_hash(text) FROM PUBLIC, ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
 GRANT EXECUTE ON FUNCTION fn_lookup_api_sync_key_by_hash(text) TO app_rw_role;
+
+-- 13. AiAgent token usage logs & monthly quota alert deduplication markers
+ALTER TABLE ai_usage_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_usage_logs FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_ai_usage_logs ON ai_usage_logs;
+CREATE POLICY tenant_isolation_ai_usage_logs ON ai_usage_logs
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE tenant_quota_alerts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tenant_quota_alerts FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_tenant_quota_alerts ON tenant_quota_alerts;
+CREATE POLICY tenant_isolation_tenant_quota_alerts ON tenant_quota_alerts
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON ai_usage_logs, tenant_quota_alerts TO app_rw_role;
+REVOKE ALL ON ai_usage_logs, tenant_quota_alerts FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+
+CREATE OR REPLACE FUNCTION fn_list_platform_ai_usage(p_usage_month text)
+RETURNS TABLE (
+    tenant_id uuid,
+    total_tokens bigint,
+    estimated_cost_usd numeric
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT
+        u.tenant_id,
+        COALESCE(SUM(u.total_tokens), 0)::bigint AS total_tokens,
+        COALESCE(SUM(u.estimated_cost_usd), 0)::numeric(18, 6) AS estimated_cost_usd
+    FROM public.ai_usage_logs u
+    WHERE u.usage_month = p_usage_month
+    GROUP BY u.tenant_id;
+$$;
+
+REVOKE ALL ON FUNCTION fn_list_platform_ai_usage(text) FROM PUBLIC, ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+GRANT EXECUTE ON FUNCTION fn_list_platform_ai_usage(text) TO app_rw_role;

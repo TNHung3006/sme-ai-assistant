@@ -1,3 +1,4 @@
+using SmeAssistant.Api.Extensions;
 using SmeAssistant.Modules.DocumentRag.Contracts;
 using SmeAssistant.Modules.DocumentRag.Services;
 using SmeAssistant.Modules.IdentityTenancy.Authorization;
@@ -35,7 +36,8 @@ public static class DocumentEndpoints
                 ct).ConfigureAwait(false);
 
             return result.ToCreatedOrProblem(dto => $"/api/v1/documents/{dto.Id}");
-        }).DisableAntiforgery();
+        }).DisableAntiforgery()
+          .RequireRateLimiting(RateLimitingPolicies.DocumentUploadLimit);
 
         group.MapPost("/{versionGroupId:guid}/versions", async (
             Guid versionGroupId,
@@ -63,7 +65,8 @@ public static class DocumentEndpoints
                 ct).ConfigureAwait(false);
 
             return result.ToCreatedOrProblem(dto => $"/api/v1/documents/{dto.Id}");
-        }).DisableAntiforgery();
+        }).DisableAntiforgery()
+          .RequireRateLimiting(RateLimitingPolicies.DocumentUploadLimit);
 
         group.MapGet("/", async (
             string? docType,

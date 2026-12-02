@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using Npgsql;
 using SmeAssistant.Modules.AiAgent.Domain;
 using SmeAssistant.Modules.AiAgent.Persistence;
+using SmeAssistant.SharedKernel.Diagnostics;
 using SmeAssistant.SharedKernel.Tenancy;
 
 namespace SmeAssistant.Modules.AiAgent.Sql;
@@ -118,6 +119,10 @@ public sealed class SafeTextToSqlExecutor : ISafeTextToSqlExecutor
         var tenantId = _tenantContext.TenantId.Value;
         var userId = _tenantContext.UserId;
         var workspaceRole = _tenantContext.WorkspaceRole!;
+
+        using var activity = SmeAssistantDiagnostics.ActivitySource.StartActivity("AiAgent.TextToSql");
+        activity?.SetTag("tenant.id", tenantId);
+        activity?.SetTag("workspace.role", workspaceRole);
 
         if (!SemanticViewRegistry.TryGetDbReadOnlyRole(workspaceRole, out var dbRole))
         {

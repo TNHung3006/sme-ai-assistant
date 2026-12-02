@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using SmeAssistant.Api.Extensions;
 using SmeAssistant.Modules.AiAgent.Contracts;
 using SmeAssistant.Modules.AiAgent.Orchestration;
 using SmeAssistant.Modules.IdentityTenancy.Authorization;
@@ -106,7 +107,7 @@ public static class CopilotChatEndpoints
             }
 
             return Results.Empty;
-        });
+        }).RequireRateLimiting(RateLimitingPolicies.AiCopilotLimit);
 
         return app;
     }

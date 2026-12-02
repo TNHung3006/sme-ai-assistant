@@ -21,7 +21,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using SmeAssistant.Api.Authorization;
+using SmeAssistant.Modules.AiAgent.Persistence;
 using SmeAssistant.Modules.AnomalyAutomation.Persistence;
+using SmeAssistant.Modules.DocumentRag.Persistence;
 using SmeAssistant.Modules.ErpCore.Persistence;
 using SmeAssistant.Modules.IdentityTenancy.Authorization;
 using SmeAssistant.Modules.IdentityTenancy.Contracts;
@@ -1186,6 +1188,12 @@ public sealed class AuthAndTenantIsolationTests
 
             var erpDb = scope.ServiceProvider.GetRequiredService<ErpDbContext>();
             await erpDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
+
+            var ragDb = scope.ServiceProvider.GetRequiredService<DocumentRagDbContext>();
+            await ragDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
+
+            var aiDb = scope.ServiceProvider.GetRequiredService<AiAgentDbContext>();
+            await aiDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
 
             var anomalyDb = scope.ServiceProvider.GetRequiredService<AnomalyAutomationDbContext>();
             await anomalyDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();

@@ -1,3 +1,4 @@
+using SmeAssistant.Api.Extensions;
 using SmeAssistant.Modules.IdentityTenancy.Contracts;
 using SmeAssistant.Modules.IdentityTenancy.Services;
 using SmeAssistant.SharedKernel.Tenancy;
@@ -18,7 +19,8 @@ public static class AuthEndpoints
         {
             var result = await authService.LoginAsync(request, ct).ConfigureAwait(false);
             return result.ToAuthCookieResult(httpContext);
-        }).AllowAnonymous();
+        }).AllowAnonymous()
+          .RequireRateLimiting(RateLimitingPolicies.AuthLimit);
 
         group.MapPost("/refresh", async (
             IAuthService authService,
@@ -35,7 +37,8 @@ public static class AuthEndpoints
 
             var result = await authService.RefreshAsync(refreshToken, ct).ConfigureAwait(false);
             return result.ToAuthCookieResult(httpContext, deleteCookieOnFailure: true);
-        }).AllowAnonymous();
+        }).AllowAnonymous()
+          .RequireRateLimiting(RateLimitingPolicies.AuthLimit);
 
         group.MapPost("/switch-tenant", async (
             SwitchTenantRequest request,
@@ -62,7 +65,8 @@ public static class AuthEndpoints
         {
             var result = await authService.AcceptInvitationAsync(request, ct).ConfigureAwait(false);
             return result.ToAuthCookieResult(httpContext);
-        }).AllowAnonymous();
+        }).AllowAnonymous()
+          .RequireRateLimiting(RateLimitingPolicies.AuthLimit);
 
         group.MapGet("/me", async (
             ITenantContext tenantContext,

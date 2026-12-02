@@ -310,6 +310,34 @@ public sealed class TokenQuotaAndRateLimitTests
     }
 
     [Fact]
+    public async Task RateLimiter_ThrottlesExcessiveAuthRequestsByIp()
+    {
+        await using var app = new QuotaTestFactory(
+            configOverrides: new Dictionary<string, string?>
+            {
+                ["RateLimiting:AuthPermitLimit"] = "2",
+                ["RateLimiting:AuthWindowSeconds"] = "60",
+                ["ConnectionStrings:Redis"] = "localhost:6379"
+            });
+        await app.InitializeAsync(bootstrapAdmin: false);
+
+        using var anonClient = app.CreateClient();
+
+        // 1st & 2nd unauthenticated /auth/login attempts pass rate limiter (401 INVALID_CREDENTIALS)
+        var login1 = await anonClient.PostAsJsonAsync("/api/v1/auth/login", new { email = "nobody@demo.vn", password = "wrong" });
+        Assert.Equal(HttpStatusCode.Unauthorized, login1.StatusCode);
+
+        var login2 = await anonClient.PostAsJsonAsync("/api/v1/auth/login", new { email = "nobody@demo.vn", password = "wrong" });
+        Assert.Equal(HttpStatusCode.Unauthorized, login2.StatusCode);
+
+        // 3rd attempt within window is throttled by AuthLimit (429 RATE_LIMIT_EXCEEDED)
+        var login3 = await anonClient.PostAsJsonAsync("/api/v1/auth/login", new { email = "nobody@demo.vn", password = "wrong" });
+        Assert.Equal(HttpStatusCode.TooManyRequests, login3.StatusCode);
+        var body3 = await login3.Content.ReadAsStringAsync();
+        Assert.Contains("RATE_LIMIT_EXCEEDED", body3, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AiUsageEndpoints_ReturnTenantAndPlatformUsageSummaries_AndRlsCoversUsageTables()
     {
         await using var app = new QuotaTestFactory();
@@ -572,7 +600,7 @@ public sealed class TokenQuotaAndRateLimitTests
             _configOverrides = configOverrides;
         }
 
-        public async Task InitializeAsync()
+        public async Task InitializeAsync(bool bootstrapAdmin = true)
         {
             await using var setupConn = new SqliteConnection(_connectionString);
             await setupConn.OpenAsync();
@@ -589,7 +617,10 @@ public sealed class TokenQuotaAndRateLimitTests
             await scope.ServiceProvider.GetRequiredService<AiAgentDbContext>().GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
             await scope.ServiceProvider.GetRequiredService<AnomalyAutomationDbContext>().GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
 
-            AdminToken = await EnsureAdminTokenAsync();
+            if (bootstrapAdmin)
+            {
+                AdminToken = await EnsureAdminTokenAsync();
+            }
         }
 
         public HttpClient CreateAuthorizedClient(string accessToken)

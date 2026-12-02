@@ -9,8 +9,15 @@ public static class RateLimitingPolicies
 {
     public const string AiCopilotLimit = "AiCopilotLimit";
     public const string DocumentUploadLimit = "DocumentUploadLimit";
+    public const string AuthLimit = "AuthLimit";
 }
 
+/// <summary>
+/// Configuration for ASP.NET Core per-endpoint rate limiting.
+/// Currently operates in single-replica mode using per-instance in-process
+/// <see cref="SlidingWindowRateLimiter"/> instances; multi-replica deployments
+/// require plugging in a distributed Redis-backed rate limiter store.
+/// </summary>
 public sealed class RateLimitingOptions
 {
     public const string SectionName = "RateLimiting";
@@ -24,6 +31,15 @@ public sealed class RateLimitingOptions
     public int UploadWindowSeconds { get; set; } = 60;
     public int UploadSegmentsPerWindow { get; set; } = 3;
 
+    public int AuthPermitLimit { get; set; } = 60;
+    public int AuthWindowSeconds { get; set; } = 60;
+    public int AuthSegmentsPerWindow { get; set; } = 4;
+
+    /// <summary>
+    /// Optional Redis connection string read from <c>ConnectionStrings:Redis</c> or
+    /// <c>RateLimiting:RedisConnectionString</c>. Note: the built-in limiter currently
+    /// runs in-process (single-replica mode) and emits a startup warning when set.
+    /// </summary>
     public string? RedisConnectionString { get; set; }
 }
 
@@ -84,22 +100,11 @@ public static class RateLimitingExtensions
                     return RateLimitPartition.GetNoLimiter("disabled");
                 }
 
-                var partitionKey = $"copilot:{ResolvePartitionKey(httpContext)}";
-                var permitLimit = Math.Max(1, opts.CopilotPermitLimit);
-                var window = TimeSpan.FromSeconds(Math.Max(1, opts.CopilotWindowSeconds));
-                var segments = Math.Max(1, opts.CopilotSegmentsPerWindow);
-
-                return RateLimitPartition.GetSlidingWindowLimiter(
-                    partitionKey,
-                    _ => new SlidingWindowRateLimiterOptions
-                    {
-                        PermitLimit = permitLimit,
-                        Window = window,
-                        SegmentsPerWindow = segments,
-                        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
-                        QueueLimit = 0,
-                        AutoReplenishment = true
-                    });
+                return BuildSlidingWindowPartition(
+                    $"copilot:{ResolvePartitionKey(httpContext)}",
+                    opts.CopilotPermitLimit,
+                    opts.CopilotWindowSeconds,
+                    opts.CopilotSegmentsPerWindow);
             });
 
             options.AddPolicy(RateLimitingPolicies.DocumentUploadLimit, httpContext =>
@@ -110,26 +115,69 @@ public static class RateLimitingExtensions
                     return RateLimitPartition.GetNoLimiter("disabled");
                 }
 
-                var partitionKey = $"upload:{ResolvePartitionKey(httpContext)}";
-                var permitLimit = Math.Max(1, opts.UploadPermitLimit);
-                var window = TimeSpan.FromSeconds(Math.Max(1, opts.UploadWindowSeconds));
-                var segments = Math.Max(1, opts.UploadSegmentsPerWindow);
+                return BuildSlidingWindowPartition(
+                    $"upload:{ResolvePartitionKey(httpContext)}",
+                    opts.UploadPermitLimit,
+                    opts.UploadWindowSeconds,
+                    opts.UploadSegmentsPerWindow);
+            });
 
-                return RateLimitPartition.GetSlidingWindowLimiter(
-                    partitionKey,
-                    _ => new SlidingWindowRateLimiterOptions
-                    {
-                        PermitLimit = permitLimit,
-                        Window = window,
-                        SegmentsPerWindow = segments,
-                        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
-                        QueueLimit = 0,
-                        AutoReplenishment = true
-                    });
+            options.AddPolicy(RateLimitingPolicies.AuthLimit, httpContext =>
+            {
+                var opts = httpContext.RequestServices.GetRequiredService<IOptionsMonitor<RateLimitingOptions>>().CurrentValue;
+                if (!opts.Enabled)
+                {
+                    return RateLimitPartition.GetNoLimiter("disabled");
+                }
+
+                var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                return BuildSlidingWindowPartition(
+                    $"auth:ip:{remoteIp}",
+                    opts.AuthPermitLimit,
+                    opts.AuthWindowSeconds,
+                    opts.AuthSegmentsPerWindow);
             });
         });
 
         return services;
+    }
+
+    public static IApplicationBuilder UseAppRateLimiting(this WebApplication app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+
+        var opts = app.Services.GetRequiredService<IOptions<RateLimitingOptions>>().Value;
+        if (!string.IsNullOrWhiteSpace(opts.RedisConnectionString))
+        {
+            app.Logger.LogWarning(
+                "ConnectionStrings:Redis is configured, but rate limiting currently uses per-instance in-process SlidingWindowRateLimiter (single-replica mode). A distributed Redis-backed RateLimiter is required for multi-replica deployments.");
+        }
+
+        app.UseRateLimiter();
+        return app;
+    }
+
+    private static RateLimitPartition<string> BuildSlidingWindowPartition(
+        string partitionKey,
+        int permitLimit,
+        int windowSeconds,
+        int segmentsPerWindow)
+    {
+        var effectiveLimit = Math.Max(1, permitLimit);
+        var window = TimeSpan.FromSeconds(Math.Max(1, windowSeconds));
+        var segments = Math.Max(1, segmentsPerWindow);
+
+        return RateLimitPartition.GetSlidingWindowLimiter(
+            partitionKey,
+            _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = effectiveLimit,
+                Window = window,
+                SegmentsPerWindow = segments,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
     }
 
     public static string ResolvePartitionKey(HttpContext httpContext)

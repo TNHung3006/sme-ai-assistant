@@ -113,7 +113,7 @@ var app = builder.Build();
 app.UseAuthentication();
 app.UseMiddleware<TenantContextMiddleware>();
 app.UseAuthorization();
-app.UseRateLimiter();
+app.UseAppRateLimiting();
 
 app.UseHangfireDashboard("/hangfire", new DashboardOptions
 {

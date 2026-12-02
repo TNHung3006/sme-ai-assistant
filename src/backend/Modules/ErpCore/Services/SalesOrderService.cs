@@ -182,6 +182,16 @@ public sealed class SalesOrderService : ISalesOrderService
             return Result<ISalesOrderDto>.Failure("INVALID_ORDER_ORIGIN", "Order origin must be BuiltInErp or ExternalSync.");
         }
 
+        if (request.DiscountAmount < 0m)
+        {
+            return Result<ISalesOrderDto>.Failure("INVALID_DISCOUNT", "Discount amount cannot be negative.");
+        }
+
+        if (request.TaxAmount < 0m)
+        {
+            return Result<ISalesOrderDto>.Failure("INVALID_TAX", "Tax amount cannot be negative.");
+        }
+
         if (request.Items is null || request.Items.Count == 0)
         {
             return Result<ISalesOrderDto>.Failure("EMPTY_ORDER_ITEMS", "Sales order must contain at least one item.");

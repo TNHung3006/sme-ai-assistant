@@ -823,6 +823,43 @@ public sealed class OrderAndInventoryTransactionTests
     }
 
     [Fact]
+    public async Task CreateDraftOrder_WhenDiscountOrTaxIsNegative_ReturnsBadRequest()
+    {
+        await using var app = new TransactionTestFactory();
+        await app.InitializeAsync();
+        var tenantA = await app.BootstrapTenantWithAllRolesAsync("Neg Disc Tax", "neg-disc-tax");
+
+        using var ownerClient = app.CreateAuthorizedClient(tenantA.OwnerToken);
+        using var whClient = app.CreateAuthorizedClient(tenantA.WarehouseToken);
+
+        var (wh, prod, cust) = await SeedCatalogAsync(ownerClient, whClient, "NEG-DT-1", 10_000m, 20_000m, 10m);
+
+        var negDiscountResp = await ownerClient.PostAsJsonAsync("/api/v1/erp/orders", new
+        {
+            orderNo = "SO-NEG-DISC",
+            customerId = cust.Id,
+            warehouseId = wh.Id,
+            discountAmount = -100m,
+            taxAmount = 0m,
+            items = new[] { new { productId = prod.Id, qty = 1m } }
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, negDiscountResp.StatusCode);
+        Assert.Contains("INVALID_DISCOUNT", await negDiscountResp.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        var negTaxResp = await ownerClient.PostAsJsonAsync("/api/v1/erp/orders", new
+        {
+            orderNo = "SO-NEG-TAX",
+            customerId = cust.Id,
+            warehouseId = wh.Id,
+            discountAmount = 0m,
+            taxAmount = -50m,
+            items = new[] { new { productId = prod.Id, qty = 1m } }
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, negTaxResp.StatusCode);
+        Assert.Contains("INVALID_TAX", await negTaxResp.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     [Trait("Category", "PostgresDocker")]
     public async Task ForceRls_OnTransactionTables_IsolatesTenantsAndPreventsConcurrentOversell()
     {

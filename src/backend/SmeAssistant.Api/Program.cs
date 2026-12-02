@@ -10,6 +10,8 @@ using SmeAssistant.Api.Authorization;
 using SmeAssistant.Api.Endpoints;
 using SmeAssistant.Api.Middleware;
 using SmeAssistant.Api.Stubs;
+using SmeAssistant.Modules.AiAgent.Persistence;
+using SmeAssistant.Modules.AiAgent.Services;
 using SmeAssistant.Modules.DocumentRag.Persistence;
 using SmeAssistant.Modules.DocumentRag.Services;
 using SmeAssistant.Modules.ErpCore.Persistence;
@@ -24,6 +26,7 @@ builder.Services.AddDefaultModuleStubs();
 builder.Services.AddIdentityTenancyModule(builder.Configuration, builder.Environment);
 builder.Services.AddErpCoreModule();
 builder.Services.AddDocumentRagModule(builder.Configuration);
+builder.Services.AddAiAgentModule(builder.Configuration);
 
 static (bool UseInMemory, bool UseSqlite, string? ConnectionString) ResolveDatabaseMode(
     IConfiguration configuration,
@@ -71,6 +74,7 @@ static void ConfigureAppDbContext(IServiceProvider sp, DbContextOptionsBuilder o
 builder.Services.AddDbContext<IdentityDbContext>(ConfigureAppDbContext);
 builder.Services.AddDbContext<ErpDbContext>(ConfigureAppDbContext);
 builder.Services.AddDbContext<DocumentRagDbContext>(ConfigureAppDbContext);
+builder.Services.AddDbContext<AiAgentDbContext>(ConfigureAppDbContext);
 
 builder.Services.AddHangfire((sp, config) =>
 {

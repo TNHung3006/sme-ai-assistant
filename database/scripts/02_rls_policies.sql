@@ -318,3 +318,16 @@ CREATE INDEX IF NOT EXISTS ix_document_chunks_search_tsv_gin
 CREATE INDEX IF NOT EXISTS ix_document_chunks_embedding_hnsw
     ON document_chunks USING hnsw (embedding vector_cosine_ops)
     WITH (m = 16, ef_construction = 64);
+
+-- 8. AiAgent Text-to-SQL query audit logs
+ALTER TABLE ai_query_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_query_logs FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_ai_query_logs ON ai_query_logs;
+CREATE POLICY tenant_isolation_ai_query_logs ON ai_query_logs
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON ai_query_logs TO app_rw_role;
+REVOKE ALL ON ai_query_logs FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;

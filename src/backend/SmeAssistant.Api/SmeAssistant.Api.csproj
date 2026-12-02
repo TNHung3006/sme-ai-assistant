@@ -21,6 +21,7 @@
     <ProjectReference Include="..\Modules\IdentityTenancy\IdentityTenancy.csproj" />
     <ProjectReference Include="..\Modules\ErpCore\ErpCore.csproj" />
     <ProjectReference Include="..\Modules\DocumentRag\DocumentRag.csproj" />
+    <ProjectReference Include="..\Modules\AiAgent\AiAgent.csproj" />
   </ItemGroup>
 
 </Project>

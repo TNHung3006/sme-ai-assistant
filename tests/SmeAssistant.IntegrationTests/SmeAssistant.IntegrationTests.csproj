@@ -33,6 +33,7 @@
     <ProjectReference Include="..\..\src\backend\Modules\ErpCore\ErpCore.csproj" />
     <ProjectReference Include="..\..\src\backend\SmeAssistant.Api\SmeAssistant.Api.csproj" />
     <ProjectReference Include="..\..\src\backend\Modules\DocumentRag\DocumentRag.csproj" />
+    <ProjectReference Include="..\..\src\backend\Modules\AiAgent\AiAgent.csproj" />
   </ItemGroup>
 
 </Project>

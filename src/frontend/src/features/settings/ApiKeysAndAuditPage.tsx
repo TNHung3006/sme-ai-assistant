@@ -57,6 +57,7 @@ export function ApiKeysAndAuditPage() {
   const [createdKey, setCreatedKey] = useState<CreateApiSyncKeyResponse | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
   const [keyError, setKeyError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   // Audit Log filter state
   const [draftActorType, setDraftActorType] = useState('');
@@ -96,11 +97,12 @@ export function ApiKeysAndAuditPage() {
       setKeyName('');
       setSelectedScopes([]);
       setExpiresAtInput('');
+      setModalError(null);
       setKeyError(null);
       queryClient.invalidateQueries({ queryKey: ['workspace', 'api-keys'] });
     },
     onError: (err) => {
-      setKeyError(err instanceof ApiError ? err.message : 'Không thể tạo API Sync Key.');
+      setModalError(err instanceof ApiError ? err.message : 'Không thể tạo API Sync Key.');
     },
   });
 
@@ -121,16 +123,27 @@ export function ApiKeysAndAuditPage() {
     );
   };
 
+  const openCreateModal = () => {
+    setModalError(null);
+    setKeyError(null);
+    setShowCreateModal(true);
+  };
+
+  const closeCreateModal = () => {
+    setModalError(null);
+    setShowCreateModal(false);
+  };
+
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setKeyError(null);
+    setModalError(null);
 
     if (!keyName.trim()) {
-      setKeyError('Vui lòng nhập tên khóa tích hợp.');
+      setModalError('Vui lòng nhập tên khóa tích hợp.');
       return;
     }
     if (selectedScopes.length === 0) {
-      setKeyError('Vui lòng chọn ít nhất một phạm vi đồng bộ (scope).');
+      setModalError('Vui lòng chọn ít nhất một phạm vi đồng bộ (scope).');
       return;
     }
 
@@ -138,7 +151,7 @@ export function ApiKeysAndAuditPage() {
     if (expiresAtInput) {
       const parsed = new Date(expiresAtInput);
       if (Number.isNaN(parsed.getTime())) {
-        setKeyError('Ngày hết hạn không hợp lệ.');
+        setModalError('Ngày hết hạn không hợp lệ.');
         return;
       }
       expiresAt = parsed.toISOString();
@@ -179,10 +192,7 @@ export function ApiKeysAndAuditPage() {
         {activeTab === 'keys' && (
           <button
             type="button"
-            onClick={() => {
-              setKeyError(null);
-              setShowCreateModal(true);
-            }}
+            onClick={openCreateModal}
             className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700"
           >
             <Plus className="h-4 w-4" />
@@ -491,12 +501,21 @@ export function ApiKeysAndAuditPage() {
               <button
                 type="button"
                 aria-label="Đóng hộp thoại"
-                onClick={() => setShowCreateModal(false)}
+                onClick={closeCreateModal}
                 className="text-slate-400 hover:text-slate-600"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
+
+            {modalError && (
+              <div
+                role="alert"
+                className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700"
+              >
+                {modalError}
+              </div>
+            )}
 
             <form onSubmit={handleCreateSubmit} className="space-y-4">
               <div>
@@ -557,7 +576,7 @@ export function ApiKeysAndAuditPage() {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setShowCreateModal(false)}
+                  onClick={closeCreateModal}
                   className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
                 >
                   Hủy

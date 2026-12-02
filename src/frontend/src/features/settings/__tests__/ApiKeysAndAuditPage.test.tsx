@@ -238,4 +238,44 @@ describe('ApiKeysAndAuditPage', () => {
       expect(lastUrl).toContain('entityType=SalesOrder');
     });
   });
+
+  it('displays create-key validation and API errors visibly inside the open modal and clears them on close/reopen', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(makeJsonResponse([]))
+      .mockResolvedValueOnce(
+        makeJsonResponse(
+          { code: 'INVALID_API_KEY_EXPIRY', message: 'Expiration timestamp must be in the future.' },
+          400,
+        ),
+      );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText(/Chưa có API Sync Key nào/i);
+
+    await user.click(screen.getByRole('button', { name: /Tạo API Key/i }));
+    const dialog = screen.getByRole('dialog');
+
+    // Validation error (no scopes selected) renders inside the open modal dialog
+    await user.type(within(dialog).getByLabelText(/Tên khóa tích hợp/i), 'POS Error Test');
+    await user.click(within(dialog).getByRole('button', { name: /Xác nhận tạo/i }));
+
+    const validationAlert = within(dialog).getByRole('alert');
+    expect(validationAlert).toHaveTextContent(/Vui lòng chọn ít nhất một phạm vi đồng bộ/i);
+
+    // Select a scope and submit -> API 400 error renders visibly inside the open modal dialog
+    await user.click(within(dialog).getByLabelText(/sync:orders/i));
+    await user.click(within(dialog).getByRole('button', { name: /Xác nhận tạo/i }));
+
+    const apiAlert = await within(dialog).findByRole('alert');
+    expect(apiAlert).toHaveTextContent(/Thời điểm hết hạn phải lớn hơn thời điểm hiện tại/i);
+
+    // Closing and reopening clears modalError
+    await user.click(within(dialog).getByRole('button', { name: /Hủy/i }));
+    await user.click(screen.getByRole('button', { name: /Tạo API Key/i }));
+
+    const reopenedDialog = screen.getByRole('dialog');
+    expect(within(reopenedDialog).queryByRole('alert')).not.toBeInTheDocument();
+  });
 });

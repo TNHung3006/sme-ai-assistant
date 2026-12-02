@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using ClosedXML.Excel;
@@ -12,6 +14,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
@@ -748,6 +751,131 @@ public sealed class ApprovalQueueAndIdempotencyTests
     }
 
     [Fact]
+    public void ExecuteProposalJob_DisablesAutomaticRetry_InFavorOfExplicitRetryEndpoint()
+    {
+        var method = typeof(ExecuteProposalJob).GetMethod(nameof(ExecuteProposalJob.ExecuteAsync));
+        Assert.NotNull(method);
+        var retryAttr = method!.GetCustomAttribute<AutomaticRetryAttribute>();
+        Assert.NotNull(retryAttr);
+        Assert.Equal(0, retryAttr!.Attempts);
+    }
+
+    [Fact]
+    public async Task TryClaimExecutionReceipt_UniqueViolationRace_RollsBackAndRecoversInFreshTransaction()
+    {
+        string? dbConnectionString = null;
+        var raceInterceptor = new ReceiptRaceSimulationInterceptor(() => dbConnectionString!);
+        var txTracker = new TransactionAuditInterceptor(ct => raceInterceptor.FlushPendingReceiptAsync(ct));
+
+        await using var app = new AnomalyTestFactory(txTracker, raceInterceptor);
+        dbConnectionString = app.ConnectionString;
+        await app.InitializeAsync();
+
+        var tenant = await app.BootstrapTenantWithAllRolesAsync("Race Recovery Co", "race-recovery-co");
+        using var ownerClient = app.CreateAuthorizedClient(tenant.OwnerToken);
+
+        // Scenario A: concurrent worker wins receipt claim and already finished with Succeeded.
+        var succeededRaceProposalId = await CreateProposalViaServiceAsync(
+            app,
+            tenant.TenantId,
+            ActionTypes.SendDebtReminderEmail,
+            "Race Succeeded Proposal",
+            "Simulates 23505 race after winning worker succeeded.",
+            JsonSerializer.Serialize(new
+            {
+                toEmail = "race-a@customer.vn",
+                subject = "Nhắc nợ A",
+                body = "Nội dung A"
+            }));
+
+        Assert.Equal(HttpStatusCode.OK, (await ownerClient.PostAsync($"/api/v1/approvals/{succeededRaceProposalId}/approve", null)).StatusCode);
+
+        raceInterceptor.Arm(
+            $"proposal:{succeededRaceProposalId:N}",
+            ExecutionReceiptStatuses.Succeeded,
+            "{\"messageId\":\"race-winner\"}");
+
+        await ExecuteJobAsync(app, tenant.TenantId, succeededRaceProposalId);
+
+        Assert.Equal(1, raceInterceptor.TriggeredCount);
+        Assert.NotNull(raceInterceptor.LastAbortedTransactionId);
+        var abortedTxId1 = raceInterceptor.LastAbortedTransactionId!.Value;
+        Assert.Contains(abortedTxId1, txTracker.StartedTransactionIds);
+        Assert.DoesNotContain(abortedTxId1, txTracker.CommittedTransactionIds);
+        Assert.Contains(txTracker.CommittedTransactionIds, id => id != abortedTxId1);
+
+        var afterSucceededRace = (await ownerClient.GetFromJsonAsync<ApprovalProposalDto>(
+            $"/api/v1/approvals/{succeededRaceProposalId}",
+            JsonWebOptions))!;
+        Assert.Equal(ActionProposalStatuses.Executed, afterSucceededRace.Status);
+        Assert.Equal("{\"messageId\":\"race-winner\"}", afterSucceededRace.ExecutionResultJson);
+        Assert.Empty(app.EmailSender.SentEmails);
+
+        // Scenario B: concurrent worker wins receipt claim with Claimed (in-flight/timeout);
+        // recovery marks proposal Failed, then explicit /retry executes cleanly with a fresh idempotency key.
+        var claimedRaceProposalId = await CreateProposalViaServiceAsync(
+            app,
+            tenant.TenantId,
+            ActionTypes.SendDebtReminderEmail,
+            "Race Claimed Proposal",
+            "Simulates 23505 race where winning worker left receipt Claimed.",
+            JsonSerializer.Serialize(new
+            {
+                toEmail = "race-b@customer.vn",
+                subject = "Nhắc nợ B",
+                body = "Nội dung B"
+            }));
+
+        Assert.Equal(HttpStatusCode.OK, (await ownerClient.PostAsync($"/api/v1/approvals/{claimedRaceProposalId}/approve", null)).StatusCode);
+
+        raceInterceptor.Arm(
+            $"proposal:{claimedRaceProposalId:N}",
+            ExecutionReceiptStatuses.Claimed,
+            null);
+
+        await ExecuteJobAsync(app, tenant.TenantId, claimedRaceProposalId);
+
+        Assert.Equal(2, raceInterceptor.TriggeredCount);
+        Assert.NotNull(raceInterceptor.LastAbortedTransactionId);
+        var abortedTxId2 = raceInterceptor.LastAbortedTransactionId!.Value;
+        Assert.Contains(abortedTxId2, txTracker.StartedTransactionIds);
+        Assert.DoesNotContain(abortedTxId2, txTracker.CommittedTransactionIds);
+
+        var afterClaimedRace = (await ownerClient.GetFromJsonAsync<ApprovalProposalDto>(
+            $"/api/v1/approvals/{claimedRaceProposalId}",
+            JsonWebOptions))!;
+        Assert.Equal(ActionProposalStatuses.Failed, afterClaimedRace.Status);
+        Assert.Equal("Execution idempotency key was already claimed; manual retry required.", afterClaimedRace.FailureReason);
+        Assert.Empty(app.EmailSender.SentEmails);
+
+        // Explicit /retry creates a fresh idempotency key and executes cleanly
+        var retryResp = await ownerClient.PostAsync($"/api/v1/approvals/{claimedRaceProposalId}/retry", null);
+        Assert.Equal(HttpStatusCode.OK, retryResp.StatusCode);
+        var retriedDto = (await retryResp.Content.ReadFromJsonAsync<ApprovalProposalDto>(JsonWebOptions))!;
+        Assert.Equal(ActionProposalStatuses.Approved, retriedDto.Status);
+        Assert.Equal(1, retriedDto.RetryCount);
+
+        using (var scope = app.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AnomalyAutomationDbContext>();
+            var mutableCtx = scope.ServiceProvider.GetRequiredService<MutableTenantContext>();
+            mutableCtx.SetContext(tenant.TenantId, tenant.OwnerUserId, WorkspaceRoles.Owner);
+            var proposalRow = await db.ActionProposals.AsNoTracking().FirstAsync(p => p.Id == claimedRaceProposalId);
+            Assert.Equal($"proposal:{claimedRaceProposalId:N}:retry:1", proposalRow.ExecutionIdempotencyKey);
+        }
+
+        await ExecuteJobAsync(app, tenant.TenantId, claimedRaceProposalId);
+
+        var executedAfterRetry = (await ownerClient.GetFromJsonAsync<ApprovalProposalDto>(
+            $"/api/v1/approvals/{claimedRaceProposalId}",
+            JsonWebOptions))!;
+        Assert.Equal(ActionProposalStatuses.Executed, executedAfterRetry.Status);
+        var sent = Assert.Single(app.EmailSender.SentEmails);
+        Assert.Equal("race-b@customer.vn", sent.ToEmail);
+        Assert.Equal($"proposal:{claimedRaceProposalId:N}:retry:1", sent.IdempotencyKey);
+    }
+
+    [Fact]
     [Trait("Category", "PostgresDocker")]
     public async Task ForceRls_AndImmutableAuditTrigger_EnforceIsolationAndAppendOnlyInPostgres()
     {
@@ -1025,19 +1153,154 @@ public sealed class ApprovalQueueAndIdempotencyTests
         string WarehouseToken,
         string SalesToken);
 
+    private sealed class TransactionAuditInterceptor : DbTransactionInterceptor
+    {
+        private readonly Func<CancellationToken, Task>? _onTransactionStartingAsync;
+
+        public TransactionAuditInterceptor(Func<CancellationToken, Task>? onTransactionStartingAsync = null)
+            => _onTransactionStartingAsync = onTransactionStartingAsync;
+
+        public ConcurrentBag<Guid> StartedTransactionIds { get; } = new();
+        public ConcurrentBag<Guid> CommittedTransactionIds { get; } = new();
+
+        public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+            DbConnection connection,
+            TransactionStartingEventData eventData,
+            InterceptionResult<DbTransaction> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (_onTransactionStartingAsync is not null)
+            {
+                await _onTransactionStartingAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return await base.TransactionStartingAsync(connection, eventData, result, cancellationToken).ConfigureAwait(false);
+        }
+
+        public override ValueTask<DbTransaction> TransactionStartedAsync(
+            DbConnection connection,
+            TransactionEndEventData eventData,
+            DbTransaction result,
+            CancellationToken cancellationToken = default)
+        {
+            StartedTransactionIds.Add(eventData.TransactionId);
+            return base.TransactionStartedAsync(connection, eventData, result, cancellationToken);
+        }
+
+        public override Task TransactionCommittedAsync(
+            DbTransaction transaction,
+            TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            CommittedTransactionIds.Add(eventData.TransactionId);
+            return base.TransactionCommittedAsync(transaction, eventData, cancellationToken);
+        }
+    }
+
+    private sealed class ReceiptRaceSimulationInterceptor : SaveChangesInterceptor
+    {
+        private readonly Func<string> _connectionStringFactory;
+        private string? _targetKey;
+        private string _winnerStatus = ExecutionReceiptStatuses.Succeeded;
+        private string? _winnerResultJson;
+        private int _armed;
+        private ActionExecutionReceipt? _pendingCompetingReceipt;
+
+        public ReceiptRaceSimulationInterceptor(Func<string> connectionStringFactory)
+            => _connectionStringFactory = connectionStringFactory;
+
+        public int TriggeredCount { get; private set; }
+        public Guid? LastAbortedTransactionId { get; private set; }
+
+        public void Arm(string targetIdempotencyKey, string winnerStatus, string? winnerResultJson)
+        {
+            _targetKey = targetIdempotencyKey;
+            _winnerStatus = winnerStatus;
+            _winnerResultJson = winnerResultJson;
+            Interlocked.Exchange(ref _armed, 1);
+        }
+
+        public async Task FlushPendingReceiptAsync(CancellationToken ct)
+        {
+            var pending = Interlocked.Exchange(ref _pendingCompetingReceipt, null);
+            if (pending is null)
+            {
+                return;
+            }
+
+            var tenantCtx = new MutableTenantContext();
+            tenantCtx.SetContext(pending.TenantId, null, WorkspaceRoles.Owner);
+            var options = new DbContextOptionsBuilder<AnomalyAutomationDbContext>()
+                .UseSqlite(_connectionStringFactory())
+                .Options;
+
+            await using var competingDb = new AnomalyAutomationDbContext(options, tenantCtx);
+            competingDb.ActionExecutionReceipts.Add(pending);
+            await competingDb.SaveChangesAsync(ct).ConfigureAwait(false);
+        }
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context is AnomalyAutomationDbContext db &&
+                _targetKey is not null &&
+                Volatile.Read(ref _armed) == 1)
+            {
+                var addedReceipt = db.ChangeTracker.Entries<ActionExecutionReceipt>()
+                    .FirstOrDefault(e => e.State == EntityState.Added &&
+                        string.Equals(e.Entity.ExecutionIdempotencyKey, _targetKey, StringComparison.Ordinal));
+
+                if (addedReceipt is not null && Interlocked.Exchange(ref _armed, 0) == 1)
+                {
+                    TriggeredCount++;
+                    LastAbortedTransactionId = db.Database.CurrentTransaction?.TransactionId;
+
+                    var entity = addedReceipt.Entity;
+                    _pendingCompetingReceipt = new ActionExecutionReceipt
+                    {
+                        TenantId = entity.TenantId,
+                        ProposalId = entity.ProposalId,
+                        ExecutionIdempotencyKey = entity.ExecutionIdempotencyKey,
+                        ActionType = entity.ActionType,
+                        Status = _winnerStatus,
+                        ResultJson = _winnerResultJson,
+                        CreatedAt = entity.CreatedAt,
+                        UpdatedAt = entity.UpdatedAt
+                    };
+
+                    throw new DbUpdateException(
+                        "Simulated PostgreSQL unique constraint violation (23505).",
+                        new PostgresException(
+                            "duplicate key value violates unique constraint \"ix_action_execution_receipts_tenant_id_execution_idempotency_key\"",
+                            "ERROR",
+                            "ERROR",
+                            PostgresErrorCodes.UniqueViolation));
+                }
+            }
+
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+    }
+
     private sealed class AnomalyTestFactory : WebApplicationFactory<Program>
     {
         private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"sme_anomaly_test_{Guid.NewGuid():N}.db");
         private readonly string _connectionString;
+        private readonly IInterceptor[] _extraAnomalyInterceptors;
         private string? _adminToken;
 
-        public AnomalyTestFactory()
+        public AnomalyTestFactory(params IInterceptor[] extraAnomalyInterceptors)
         {
             _connectionString = $"Data Source={_dbPath};Default Timeout=5";
+            _extraAnomalyInterceptors = extraAnomalyInterceptors;
             Clock = new TestTimeProvider();
             EmailSender = new RecordingEmailSender(Clock);
             JobClient = new RecordingBackgroundJobClient();
         }
+
+        public string ConnectionString => _connectionString;
 
         public TestTimeProvider Clock { get; }
         public RecordingEmailSender EmailSender { get; }
@@ -1210,6 +1473,17 @@ public sealed class ApprovalQueueAndIdempotencyTests
                 services.AddSingleton<IEmailSender>(EmailSender);
                 services.RemoveAll<IBackgroundJobClient>();
                 services.AddSingleton<IBackgroundJobClient>(JobClient);
+
+                if (_extraAnomalyInterceptors.Length > 0)
+                {
+                    services.RemoveAll<DbContextOptions<AnomalyAutomationDbContext>>();
+                    services.AddDbContext<AnomalyAutomationDbContext>((sp, opts) =>
+                    {
+                        opts.UseSqlite(_connectionString);
+                        opts.AddInterceptors(
+                            [sp.GetRequiredService<TenantSessionInterceptor>(), .. _extraAnomalyInterceptors]);
+                    });
+                }
             });
         }
 

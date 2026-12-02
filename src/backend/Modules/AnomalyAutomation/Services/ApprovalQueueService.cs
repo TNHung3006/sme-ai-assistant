@@ -857,51 +857,59 @@ public sealed class ApprovalQueueService : IApprovalWorkflowService
         DateTimeOffset now,
         CancellationToken ct)
     {
-        return await SqliteRetryHelper.ExecuteAsync(async token =>
-            await _db.ExecuteInTenantTransactionAsync(proposal.TenantId, async txToken =>
-            {
-                var existing = await _db.ActionExecutionReceipts
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(r => r.TenantId == proposal.TenantId
-                        && r.ExecutionIdempotencyKey == proposal.ExecutionIdempotencyKey, txToken)
-                    .ConfigureAwait(false);
-
-                if (existing is not null)
+        try
+        {
+            return await SqliteRetryHelper.ExecuteAsync(async token =>
+                await _db.ExecuteInTenantTransactionAsync(proposal.TenantId, async txToken =>
                 {
-                    return (false, existing);
-                }
-
-                var receipt = new ActionExecutionReceipt
-                {
-                    TenantId = proposal.TenantId,
-                    ProposalId = proposal.Id,
-                    ExecutionIdempotencyKey = proposal.ExecutionIdempotencyKey,
-                    ActionType = proposal.ActionType,
-                    Status = ExecutionReceiptStatuses.Claimed,
-                    CreatedAt = now,
-                    UpdatedAt = now
-                };
-
-                _db.ActionExecutionReceipts.Add(receipt);
-                try
-                {
-                    await _db.SaveChangesAsync(txToken).ConfigureAwait(false);
-                    _db.Entry(receipt).State = EntityState.Detached;
-                    return (true, (ActionExecutionReceipt?)null);
-                }
-                catch (DbUpdateException ex) when (SqliteRetryHelper.IsUniqueConstraintViolation(ex))
-                {
-                    _db.ChangeTracker.Clear();
-                    var raced = await _db.ActionExecutionReceipts
+                    var existing = await _db.ActionExecutionReceipts
                         .AsNoTracking()
                         .FirstOrDefaultAsync(r => r.TenantId == proposal.TenantId
                             && r.ExecutionIdempotencyKey == proposal.ExecutionIdempotencyKey, txToken)
                         .ConfigureAwait(false);
-                    return (false, raced);
-                }
-            }, token).ConfigureAwait(false),
-            () => _db.ChangeTracker.Clear(),
-            ct).ConfigureAwait(false);
+
+                    if (existing is not null)
+                    {
+                        return (false, existing);
+                    }
+
+                    var receipt = new ActionExecutionReceipt
+                    {
+                        TenantId = proposal.TenantId,
+                        ProposalId = proposal.Id,
+                        ExecutionIdempotencyKey = proposal.ExecutionIdempotencyKey,
+                        ActionType = proposal.ActionType,
+                        Status = ExecutionReceiptStatuses.Claimed,
+                        CreatedAt = now,
+                        UpdatedAt = now
+                    };
+
+                    _db.ActionExecutionReceipts.Add(receipt);
+                    await _db.SaveChangesAsync(txToken).ConfigureAwait(false);
+                    _db.Entry(receipt).State = EntityState.Detached;
+                    return (true, (ActionExecutionReceipt?)null);
+                }, token).ConfigureAwait(false),
+                () => _db.ChangeTracker.Clear(),
+                ct).ConfigureAwait(false);
+        }
+        catch (DbUpdateException ex) when (SqliteRetryHelper.IsUniqueConstraintViolation(ex))
+        {
+            // Catch outside the failed transaction so PostgreSQL rolls back cleanly
+            // instead of throwing 25P02 ("current transaction is aborted") on the fallback query.
+            _db.ChangeTracker.Clear();
+
+            var raced = await SqliteRetryHelper.ExecuteAsync(async token =>
+                await _db.ExecuteInTenantTransactionAsync(proposal.TenantId, txToken =>
+                    _db.ActionExecutionReceipts
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(r => r.TenantId == proposal.TenantId
+                            && r.ExecutionIdempotencyKey == proposal.ExecutionIdempotencyKey, txToken),
+                    token).ConfigureAwait(false),
+                () => _db.ChangeTracker.Clear(),
+                ct).ConfigureAwait(false);
+
+            return (false, raced);
+        }
     }
 
     private Task UpdateReceiptOutcomeAsync(

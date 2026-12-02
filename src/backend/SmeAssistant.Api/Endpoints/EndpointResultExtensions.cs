@@ -40,10 +40,15 @@ internal static class EndpointResultExtensions
             "INVALID_CREDENTIALS" or "INVALID_REFRESH_TOKEN" or "REFRESH_TOKEN_REUSED" or "REFRESH_TOKEN_EXPIRED"
                 => StatusCodes.Status401Unauthorized,
             "TENANT_ACCESS_DENIED" or "TENANT_INACTIVE" or "USER_INACTIVE" or "NO_ACTIVE_WORKSPACE" or "MEMBERSHIP_REVOKED"
+                or "TENANT_CONTEXT_MISSING" or "FORBIDDEN_ROLE" or "COST_PRICE_FORBIDDEN" or "UNIT_COST_FORBIDDEN"
                 => StatusCodes.Status403Forbidden,
             "TENANT_NOT_FOUND" or "MEMBERSHIP_NOT_FOUND" or "INVITATION_NOT_FOUND"
+                or "PRODUCT_NOT_FOUND" or "WAREHOUSE_NOT_FOUND" or "CUSTOMER_NOT_FOUND" or "SUPPLIER_NOT_FOUND" or "CONTRACT_NOT_FOUND"
                 => StatusCodes.Status404NotFound,
             "TENANT_SLUG_EXISTS" or "INVITATION_ALREADY_ACCEPTED" or "LAST_OWNER_PROTECTED"
+                or "PRODUCT_SKU_EXISTS" or "PRODUCT_IN_USE" or "WAREHOUSE_CODE_EXISTS" or "WAREHOUSE_IN_USE"
+                or "DEFAULT_WAREHOUSE_PROTECTED" or "CUSTOMER_CODE_EXISTS" or "SUPPLIER_CODE_EXISTS"
+                or "CONTRACT_NO_EXISTS" or "INSUFFICIENT_STOCK"
                 => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest
         };
@@ -52,6 +57,19 @@ internal static class EndpointResultExtensions
             new { code = result.ErrorCode, message = result.ErrorMessage },
             statusCode: statusCode);
     }
+
+    public static IResult ToOkOrProblem<T>(this Result<T> result)
+        => result.IsFailure || result.Value is null
+            ? result.ToHttpProblem()
+            : Results.Ok((object)result.Value);
+
+    public static IResult ToCreatedOrProblem<T>(this Result<T> result, Func<T, string> locationFactory)
+        => result.IsFailure || result.Value is null
+            ? result.ToHttpProblem()
+            : Results.Created(locationFactory(result.Value), (object)result.Value);
+
+    public static IResult ToNoContentOrProblem(this Result result)
+        => result.IsFailure ? result.ToHttpProblem() : Results.NoContent();
 
     public static void AppendRefreshCookie(this HttpResponse response, HttpRequest request, string token, DateTimeOffset expiresAt)
     {

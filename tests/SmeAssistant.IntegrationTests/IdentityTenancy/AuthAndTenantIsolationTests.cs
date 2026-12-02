@@ -14,11 +14,14 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using SmeAssistant.Api.Authorization;
+using SmeAssistant.Modules.ErpCore.Persistence;
 using SmeAssistant.Modules.IdentityTenancy.Authorization;
 using SmeAssistant.Modules.IdentityTenancy.Contracts;
 using SmeAssistant.Modules.IdentityTenancy.Domain;
@@ -935,6 +938,15 @@ public sealed class AuthAndTenantIsolationTests
             await db.SaveChangesAsync();
         }
 
+        var erpOptions = new DbContextOptionsBuilder<ErpDbContext>()
+            .UseNpgsql(connString)
+            .AddInterceptors(interceptor)
+            .Options;
+        await using (var erpDb = new ErpDbContext(erpOptions, tenantContext))
+        {
+            await erpDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
+        }
+
         await using (var rlsConn = new NpgsqlConnection(connString))
         {
             await rlsConn.OpenAsync();
@@ -1161,6 +1173,9 @@ public sealed class AuthAndTenantIsolationTests
             using var scope = Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
             await db.Database.EnsureCreatedAsync();
+
+            var erpDb = scope.ServiceProvider.GetRequiredService<ErpDbContext>();
+            await erpDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
         }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)

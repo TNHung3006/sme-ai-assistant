@@ -19,6 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="..\SmeAssistant.SharedKernel\SmeAssistant.SharedKernel.csproj" />
     <ProjectReference Include="..\Modules\IdentityTenancy\IdentityTenancy.csproj" />
+    <ProjectReference Include="..\Modules\ErpCore\ErpCore.csproj" />
   </ItemGroup>
 
 </Project>

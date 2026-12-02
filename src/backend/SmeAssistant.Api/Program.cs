@@ -5,6 +5,8 @@ using SmeAssistant.Api.Authorization;
 using SmeAssistant.Api.Endpoints;
 using SmeAssistant.Api.Middleware;
 using SmeAssistant.Api.Stubs;
+using SmeAssistant.Modules.ErpCore.Persistence;
+using SmeAssistant.Modules.ErpCore.Services;
 using SmeAssistant.Modules.IdentityTenancy.Persistence;
 using SmeAssistant.Modules.IdentityTenancy.Services;
 using SmeAssistant.SharedKernel.Persistence;
@@ -13,6 +15,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddDefaultModuleStubs();
 builder.Services.AddIdentityTenancyModule(builder.Configuration, builder.Environment);
+builder.Services.AddErpCoreModule();
 
 static (bool UseInMemory, bool UseSqlite, string? ConnectionString) ResolveDatabaseMode(
     IConfiguration configuration,
@@ -28,7 +31,7 @@ static (bool UseInMemory, bool UseSqlite, string? ConnectionString) ResolveDatab
     return (useInMemory, useSqlite, connectionString);
 }
 
-builder.Services.AddDbContext<IdentityDbContext>((sp, opts) =>
+static void ConfigureAppDbContext(IServiceProvider sp, DbContextOptionsBuilder opts)
 {
     var config = sp.GetRequiredService<IConfiguration>();
     var env = sp.GetRequiredService<IHostEnvironment>();
@@ -55,7 +58,10 @@ builder.Services.AddDbContext<IdentityDbContext>((sp, opts) =>
         opts.UseNpgsql(connectionString);
         opts.AddInterceptors(sp.GetRequiredService<TenantSessionInterceptor>());
     }
-});
+}
+
+builder.Services.AddDbContext<IdentityDbContext>(ConfigureAppDbContext);
+builder.Services.AddDbContext<ErpDbContext>(ConfigureAppDbContext);
 
 builder.Services.AddHangfire((sp, config) =>
 {
@@ -102,6 +108,7 @@ app.MapGet("/health", () => Results.Ok(new
 app.MapAuthEndpoints();
 app.MapPlatformAdminEndpoints();
 app.MapWorkspaceMemberEndpoints();
+app.MapErpCatalogEndpoints();
 
 app.Run();
 

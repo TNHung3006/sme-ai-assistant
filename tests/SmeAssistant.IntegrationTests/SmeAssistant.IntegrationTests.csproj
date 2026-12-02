@@ -30,6 +30,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\backend\SmeAssistant.SharedKernel\SmeAssistant.SharedKernel.csproj" />
     <ProjectReference Include="..\..\src\backend\Modules\IdentityTenancy\IdentityTenancy.csproj" />
+    <ProjectReference Include="..\..\src\backend\Modules\ErpCore\ErpCore.csproj" />
     <ProjectReference Include="..\..\src\backend\SmeAssistant.Api\SmeAssistant.Api.csproj" />
   </ItemGroup>
 

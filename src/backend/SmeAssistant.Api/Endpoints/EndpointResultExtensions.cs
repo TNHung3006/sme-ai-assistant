@@ -48,7 +48,10 @@ internal static class EndpointResultExtensions
                 or "ORDER_NOT_FOUND" or "INVOICE_NOT_FOUND" or "PURCHASE_REQUEST_NOT_FOUND" or "GOODS_RECEIPT_NOT_FOUND"
                 or "IMPORT_JOB_NOT_FOUND" or "DOCUMENT_NOT_FOUND" or "VERSION_GROUP_NOT_FOUND"
                 or "CHAT_SESSION_NOT_FOUND" or "PROPOSAL_NOT_FOUND"
+                or "ANOMALY_NOT_FOUND" or "ANOMALY_RULE_NOT_FOUND"
                 => StatusCodes.Status404NotFound,
+            "QUOTA_EXHAUSTED"
+                => StatusCodes.Status429TooManyRequests,
             "TENANT_SLUG_EXISTS" or "INVITATION_ALREADY_ACCEPTED" or "LAST_OWNER_PROTECTED"
                 or "PRODUCT_SKU_EXISTS" or "PRODUCT_IN_USE" or "WAREHOUSE_CODE_EXISTS" or "WAREHOUSE_IN_USE"
                 or "DEFAULT_WAREHOUSE_PROTECTED" or "CUSTOMER_CODE_EXISTS" or "SUPPLIER_CODE_EXISTS"

@@ -526,3 +526,136 @@ export interface AgentErrorPayload {
   code: string;
   message: string;
 }
+
+export type AnomalySeverity = 'Info' | 'Warning' | 'Critical';
+export type AnomalyStatus = 'Open' | 'Acknowledged' | 'Snoozed' | 'Resolved';
+
+export interface ActiveAnomalySummaryDto {
+  id: string;
+  ruleCode: string;
+  severity: AnomalySeverity | string;
+  title: string;
+  description: string;
+  status: AnomalyStatus | string;
+  detectedAt: string;
+  suggestedActionType: string | null;
+}
+
+export interface AnomalyDto {
+  id: string;
+  tenantId: string;
+  ruleCode: string;
+  dedupKey: string;
+  severity: AnomalySeverity | string;
+  title: string;
+  description: string;
+  status: AnomalyStatus | string;
+  snoozedUntil: string | null;
+  detectedAt: string;
+  acknowledgedAt: string | null;
+  acknowledgedByUserId: string | null;
+  resolvedAt: string | null;
+  resolvedByUserId: string | null;
+  visibleRoles: string[];
+  suggestedActionType: string | null;
+  suggestedProposalId: string | null;
+  entityType: string | null;
+  entityId: string | null;
+  metadataJson: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TenantAlertRuleDto {
+  id: string;
+  tenantId: string;
+  ruleType: string;
+  displayName: string;
+  description: string;
+  isEnabled: boolean;
+  thresholdValue: number;
+  thresholdUnit: string;
+  configJson: string;
+  visibleRoles: string[];
+  updatedAt: string;
+}
+
+export interface UpdateAlertRuleRequest {
+  isEnabled: boolean;
+  thresholdValue: number;
+  configJson?: string | null;
+}
+
+export interface AnomalyScanRunResult {
+  tenantId: string;
+  scannersExecuted: number;
+  anomaliesCreated: number;
+  proposalsDrafted: number;
+  skippedDuplicates: number;
+}
+
+export interface DashboardSummaryDto {
+  tenantId: string;
+  role: string;
+  currencyCode: string;
+  revenue30d: number | null;
+  ordersCount30d: number | null;
+  lowStockCount: number | null;
+  deadStockCount: number | null;
+  overdueInvoicesCount: number | null;
+  overdueAmount: number | null;
+  expiringContractsCount: number | null;
+  openAnomaliesCount: number;
+  pendingApprovalsCount: number;
+  topAnomalies: ActiveAnomalySummaryDto[];
+}
+
+export type ApprovalProposalStatus =
+  | 'PendingApproval'
+  | 'Approved'
+  | 'Executing'
+  | 'Executed'
+  | 'Failed'
+  | 'Rejected'
+  | 'Expired';
+
+export interface ApprovalProposalDto {
+  id: string;
+  tenantId: string;
+  actionType: string;
+  title: string;
+  summary: string;
+  payloadJson: string;
+  source: string;
+  sourceReferenceId: string | null;
+  status: ApprovalProposalStatus | string;
+  requiredApproverRole: string;
+  isEscalated: boolean;
+  expiresAt: string;
+  requestedByUserId: string | null;
+  approvedByUserId: string | null;
+  approvedAt: string | null;
+  rejectedByUserId: string | null;
+  rejectedAt: string | null;
+  rejectionReason: string | null;
+  executedAt: string | null;
+  executionResultJson: string | null;
+  failureReason: string | null;
+  retryCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PolishDraftRequest {
+  subject?: string;
+  body?: string;
+  tone?: string;
+}
+
+export interface PolishDraftResponse {
+  proposalId: string;
+  subject: string;
+  body: string;
+  modelName: string;
+  usedFallback: boolean;
+}

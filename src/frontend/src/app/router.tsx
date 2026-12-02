@@ -4,8 +4,10 @@ import { AppShell } from './AppShell';
 import { useAuth } from './AuthContext';
 import { AcceptInvitationPage } from '../features/auth/AcceptInvitationPage';
 import { LoginPage } from '../features/auth/LoginPage';
+import { AlertsPage } from '../features/alerts/AlertsPage';
+import { ApprovalsInboxPage } from '../features/approvals/ApprovalsInboxPage';
 import { CopilotPage } from '../features/copilot/CopilotPage';
-import { DashboardPage, FeatureStubPage } from '../features/dashboard/DashboardPage';
+import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { DocumentVaultPage } from '../features/documents/DocumentVaultPage';
 import { OrdersPage } from '../features/erp/OrdersPage';
 import { ProcurementPage } from '../features/erp/ProcurementPage';
@@ -60,6 +62,7 @@ export function AppRouter() {
           }
         >
           <Route index element={<DashboardPage />} />
+          <Route path="dashboard" element={<DashboardPage />} />
           <Route
             path="admin"
             element={
@@ -82,26 +85,8 @@ export function AppRouter() {
           <Route path="assistant" element={<CopilotPage />} />
           <Route path="copilot" element={<CopilotPage />} />
           <Route path="documents" element={<DocumentVaultPage />} />
-          <Route
-            path="alerts"
-            element={
-              <FeatureStubPage
-                title="Cảnh báo vận hành tự động"
-                phase="Giai đoạn 4"
-                description="Theo dõi cảnh báo tồn kho thấp, công nợ quá hạn và hợp đồng sắp hết hạn."
-              />
-            }
-          />
-          <Route
-            path="approvals"
-            element={
-              <FeatureStubPage
-                title="Hàng đợi Phê duyệt (Human-in-the-Loop)"
-                phase="Giai đoạn 4"
-                description="Duyệt hoặc từ chối các đề xuất mua hàng và hành động nghiệp vụ do AI khởi tạo."
-              />
-            }
-          />
+          <Route path="alerts" element={<AlertsPage />} />
+          <Route path="approvals" element={<ApprovalsInboxPage />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/" replace />} />

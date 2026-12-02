@@ -206,7 +206,7 @@ internal static class ProposalPayloadHelper
 
             var reqRole = string.Equals(actionType, ActionTypes.SendContractRenewalEmail, StringComparison.Ordinal) || isEscalatedOwner
                 ? WorkspaceRoles.Owner
-                : ResolveStandardApproverRoles(actionType);
+                : ResolveStandardApproverRoles(actionType, payloadJson);
 
             return new ApprovalAccessDecision(true, true, reqRole, isEscalatedOwner, null, null);
         }
@@ -550,12 +550,14 @@ internal static class ProposalPayloadHelper
         }
     }
 
-    private static string ResolveStandardApproverRoles(string actionType) => actionType switch
+    private static string ResolveStandardApproverRoles(string actionType, string payloadJson) => actionType switch
     {
         ActionTypes.CreatePurchaseRequest => $"{WorkspaceRoles.Owner},{WorkspaceRoles.WarehouseManager}",
         ActionTypes.SendDebtReminderEmail => $"{WorkspaceRoles.Owner},{WorkspaceRoles.Accountant}",
         ActionTypes.SendContractRenewalEmail => WorkspaceRoles.Owner,
-        ActionTypes.GenerateAndSendReport => $"{WorkspaceRoles.Owner},{WorkspaceRoles.Accountant}",
+        ActionTypes.GenerateAndSendReport => IsFinancialReportType(ExtractReportType(payloadJson))
+            ? $"{WorkspaceRoles.Owner},{WorkspaceRoles.Accountant}"
+            : WorkspaceRoles.Owner,
         _ => WorkspaceRoles.Owner
     };
 }

@@ -457,3 +457,25 @@ $$;
 
 REVOKE ALL ON FUNCTION fn_list_platform_audit_logs(text, text, text, int, int) FROM PUBLIC, ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
 GRANT EXECUTE ON FUNCTION fn_list_platform_audit_logs(text, text, text, int, int) TO app_rw_role;
+
+-- 11. AnomalyAutomation deterministic anomalies & tenant_alert_rules
+ALTER TABLE anomalies ENABLE ROW LEVEL SECURITY;
+ALTER TABLE anomalies FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_anomalies ON anomalies;
+CREATE POLICY tenant_isolation_anomalies ON anomalies
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE tenant_alert_rules ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tenant_alert_rules FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_tenant_alert_rules ON tenant_alert_rules;
+CREATE POLICY tenant_isolation_tenant_alert_rules ON tenant_alert_rules
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON anomalies, tenant_alert_rules TO app_rw_role;
+REVOKE ALL ON anomalies, tenant_alert_rules FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;

@@ -5,6 +5,8 @@ using SmeAssistant.Modules.AnomalyAutomation.Abstractions;
 using SmeAssistant.Modules.AnomalyAutomation.Authorization;
 using SmeAssistant.Modules.AnomalyAutomation.Handlers;
 using SmeAssistant.Modules.AnomalyAutomation.Jobs;
+using SmeAssistant.Modules.AnomalyAutomation.Scanners;
+using SmeAssistant.Modules.IdentityTenancy.Services;
 using SmeAssistant.SharedKernel.Contracts;
 
 namespace SmeAssistant.Modules.AnomalyAutomation.Services;
@@ -61,6 +63,24 @@ public static class AnomalyAutomationServiceCollectionExtensions
         services.AddScoped<IApprovalWorkflowService>(sp => sp.GetRequiredService<ApprovalQueueService>());
 
         services.AddScoped<ExecuteProposalJob>();
+
+        services.AddScoped<ITenantProvisioningHook, DefaultAlertRulesProvisioningHook>();
+        services.AddScoped<IAnomalyScanner, RevenueDropScanner>();
+        services.AddScoped<IAnomalyScanner, LowStockAndBurnRateScanner>();
+        services.AddScoped<IAnomalyScanner, DeadStockScanner>();
+        services.AddScoped<IAnomalyScanner, ExpiringContractScanner>();
+        services.AddScoped<IAnomalyScanner, OverdueInvoiceScanner>();
+
+        services.RemoveAll<IAnomalyQueryService>();
+        services.AddScoped<IAnomalyQueryService, AnomalyQueryService>();
+
+        services.RemoveAll<INotificationDispatcher>();
+        services.AddScoped<INotificationDispatcher, RealtimeNotificationDispatcher>();
+
+        services.AddScoped<IAnomalyScannerOrchestrator, AnomalyScannerOrchestrator>();
+        services.AddScoped<IAnomalyManagementService, AnomalyManagementService>();
+        services.AddScoped<IDashboardSummaryService, DashboardSummaryService>();
+        services.AddScoped<RunTenantAnomalyScansJob>();
 
         return services;
     }

@@ -37,6 +37,14 @@ const VIETNAMESE_ERROR_MESSAGES: Record<string, string> = {
   INVALID_COUNTERPARTY_TYPE: 'Loại đối tác phải là Khách hàng, Nhà cung cấp hoặc Đối tác.',
   INVALID_DATE_RANGE: 'Ngày kết thúc hợp đồng phải lớn hơn hoặc bằng ngày bắt đầu.',
   INVALID_CONTRACT_STATUS: 'Trạng thái hợp đồng không hợp lệ.',
+  QUOTA_EXHAUSTED: 'Hạn mức token AI tháng này đã hết. Bạn vẫn có thể chỉnh sửa thủ công và phê duyệt bình thường.',
+  APPROVAL_ESCALATED_TO_OWNER: 'Đề xuất vượt hạn mức quản lý kho và đã được chuyển lên Chủ doanh nghiệp phê duyệt.',
+  PROPOSAL_ALREADY_PROCESSED: 'Đề xuất này đã được xử lý trước đó.',
+  PROPOSAL_EXPIRED: 'Đề xuất đã quá hạn phê duyệt.',
+  PROPOSAL_NOT_FOUND: 'Không tìm thấy đề xuất phê duyệt.',
+  ANOMALY_NOT_FOUND: 'Không tìm thấy cảnh báo.',
+  INVALID_REJECTION_REASON: 'Vui lòng nhập lý do từ chối.',
+  INVALID_EMAIL_PAYLOAD: 'Thông tin email người nhận, tiêu đề hoặc nội dung không hợp lệ.',
 };
 
 export class ApiError extends Error {

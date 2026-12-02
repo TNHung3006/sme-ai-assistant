@@ -35,6 +35,8 @@ public sealed class AnomalyAutomationDbContext : DbContext
     public DbSet<ActionProposal> ActionProposals => Set<ActionProposal>();
     public DbSet<ActionExecutionReceipt> ActionExecutionReceipts => Set<ActionExecutionReceipt>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<Anomaly> Anomalies => Set<Anomaly>();
+    public DbSet<TenantAlertRule> TenantAlertRules => Set<TenantAlertRule>();
 
     public async Task<T> ExecuteInTransactionAsync<T>(
         Func<CancellationToken, Task<T>> action,
@@ -184,6 +186,47 @@ public sealed class AnomalyAutomationDbContext : DbContext
             entity.HasIndex(e => new { e.TenantId, e.EntityType });
 
             entity.HasQueryFilter(e => IsPlatformAdmin || (CurrentTenantId.HasValue && e.TenantId == CurrentTenantId.GetValueOrDefault()));
+        });
+
+        modelBuilder.Entity<Anomaly>(entity =>
+        {
+            ConfigureStrictTenantScopedEntity(entity, "anomalies");
+            entity.Property(e => e.RuleCode).HasColumnName("rule_code").HasMaxLength(100).IsRequired();
+            entity.Property(e => e.DedupKey).HasColumnName("dedup_key").HasMaxLength(200).IsRequired();
+            entity.Property(e => e.Severity).HasColumnName("severity").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.Title).HasColumnName("title").HasMaxLength(255).IsRequired();
+            entity.Property(e => e.Description).HasColumnName("description").HasMaxLength(2000).IsRequired();
+            entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.SnoozedUntil).HasColumnName("snoozed_until");
+            entity.Property(e => e.DetectedAt).HasColumnName("detected_at").IsRequired();
+            entity.Property(e => e.AcknowledgedAt).HasColumnName("acknowledged_at");
+            entity.Property(e => e.AcknowledgedByUserId).HasColumnName("acknowledged_by");
+            entity.Property(e => e.ResolvedAt).HasColumnName("resolved_at");
+            entity.Property(e => e.ResolvedByUserId).HasColumnName("resolved_by");
+            entity.Property(e => e.VisibleRoles).HasColumnName("visible_roles").HasMaxLength(255).IsRequired();
+            entity.Property(e => e.SuggestedActionType).HasColumnName("suggested_action_type").HasMaxLength(100);
+            entity.Property(e => e.SuggestedProposalId).HasColumnName("suggested_proposal_id");
+            entity.Property(e => e.EntityType).HasColumnName("entity_type").HasMaxLength(100);
+            entity.Property(e => e.EntityId).HasColumnName("entity_id");
+            entity.Property(e => e.MetadataJson).HasColumnName("metadata_json").IsRequired();
+
+            entity.HasIndex(e => new { e.TenantId, e.DedupKey });
+            entity.HasIndex(e => new { e.TenantId, e.Status, e.DetectedAt });
+        });
+
+        modelBuilder.Entity<TenantAlertRule>(entity =>
+        {
+            ConfigureStrictTenantScopedEntity(entity, "tenant_alert_rules");
+            entity.Property(e => e.RuleType).HasColumnName("rule_type").HasMaxLength(100).IsRequired();
+            entity.Property(e => e.DisplayName).HasColumnName("display_name").HasMaxLength(200).IsRequired();
+            entity.Property(e => e.Description).HasColumnName("description").HasMaxLength(500).IsRequired();
+            entity.Property(e => e.IsEnabled).HasColumnName("is_enabled").IsRequired();
+            entity.Property(e => e.ThresholdValue).HasColumnName("threshold_value").HasPrecision(18, 4).IsRequired();
+            entity.Property(e => e.ThresholdUnit).HasColumnName("threshold_unit").HasMaxLength(50).IsRequired();
+            entity.Property(e => e.ConfigJson).HasColumnName("config_json").IsRequired();
+            entity.Property(e => e.VisibleRoles).HasColumnName("visible_roles").HasMaxLength(255).IsRequired();
+
+            entity.HasIndex(e => new { e.TenantId, e.RuleType }).IsUnique();
         });
 
         if (string.Equals(Database.ProviderName, "Microsoft.EntityFrameworkCore.Sqlite", StringComparison.Ordinal))

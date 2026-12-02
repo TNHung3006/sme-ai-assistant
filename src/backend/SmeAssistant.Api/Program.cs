@@ -12,6 +12,8 @@ using SmeAssistant.Api.Middleware;
 using SmeAssistant.Api.Stubs;
 using SmeAssistant.Modules.AiAgent.Persistence;
 using SmeAssistant.Modules.AiAgent.Services;
+using SmeAssistant.Modules.AnomalyAutomation.Hubs;
+using SmeAssistant.Modules.AnomalyAutomation.Jobs;
 using SmeAssistant.Modules.AnomalyAutomation.Persistence;
 using SmeAssistant.Modules.AnomalyAutomation.Services;
 using SmeAssistant.Modules.DocumentRag.Persistence;
@@ -30,6 +32,7 @@ builder.Services.AddErpCoreModule();
 builder.Services.AddDocumentRagModule(builder.Configuration);
 builder.Services.AddAiAgentModule(builder.Configuration);
 builder.Services.AddAnomalyAutomationModule(builder.Configuration);
+builder.Services.AddSignalR();
 
 static (bool UseInMemory, bool UseSqlite, string? ConnectionString) ResolveDatabaseMode(
     IConfiguration configuration,
@@ -128,6 +131,17 @@ app.MapImportEndpoints();
 app.MapDocumentEndpoints();
 app.MapCopilotChatEndpoints();
 app.MapApprovalEndpoints();
+app.MapAnomalyEndpoints();
+app.MapHub<AlertsHub>("/hubs/alerts");
+
+if (app.Configuration.GetValue("Hangfire:EnableServer", true))
+{
+    var recurringJobs = app.Services.GetRequiredService<IRecurringJobManager>();
+    recurringJobs.AddOrUpdate<RunTenantAnomalyScansJob>(
+        RunTenantAnomalyScansJob.RecurringJobId,
+        job => job.ExecuteAllTenantsAsync(CancellationToken.None),
+        Cron.Hourly);
+}
 
 app.Run();
 

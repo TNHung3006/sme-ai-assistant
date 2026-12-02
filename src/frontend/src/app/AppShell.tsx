@@ -38,7 +38,7 @@ export function AppShell() {
 
   const primaryLinks: NavItem[] = [
     { to: '/', label: 'Tổng quan', icon: LayoutDashboard, visible: true },
-    { to: '/assistant', label: 'Trợ lý AI', icon: Bot, visible: hasWorkspace, badge: 'Sắp ra mắt' },
+    { to: '/assistant', label: 'Trợ lý AI', icon: Bot, visible: hasWorkspace },
     { to: '/documents', label: 'Kho tài liệu', icon: FileText, visible: hasWorkspace },
     { to: '/alerts', label: 'Cảnh báo', icon: AlertTriangle, visible: hasWorkspace, badge: 'Sắp ra mắt' },
     { to: '/approvals', label: 'Chờ duyệt', icon: CheckSquare, visible: hasWorkspace, badge: 'Sắp ra mắt' },

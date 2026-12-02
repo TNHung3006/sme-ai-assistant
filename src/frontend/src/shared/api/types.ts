@@ -442,3 +442,87 @@ export interface CreateContractRequest {
   status?: ContractStatus | string | null;
   documentId?: string | null;
 }
+
+export interface CitationDto {
+  documentId: string;
+  fileName: string;
+  pageNumber: number;
+  sectionTitle: string | null;
+  excerpt: string;
+  downloadUrl: string | null;
+  isRedacted: boolean;
+}
+
+export interface TableAndSqlPayload {
+  sql: string;
+  columns: string[];
+  rows: Record<string, unknown>[];
+  rowCount: number;
+  wasTruncated: boolean;
+  latencyMs: number;
+}
+
+export interface ChartSeriesItem {
+  name: string;
+  data: number[];
+}
+
+export type ChartType = 'line' | 'bar' | 'stacked_bar' | 'pie' | 'area' | 'kpi';
+
+export interface ChartSpecPayload {
+  chartType: ChartType | string;
+  title: string;
+  xAxis: string[];
+  series: ChartSeriesItem[];
+  unitFormat?: string | null;
+}
+
+export interface ProposalPayload {
+  proposalId: string;
+  actionType: string;
+  title: string;
+  summary: string;
+  status: string;
+}
+
+export interface ChatSessionDto {
+  id: string;
+  title: string;
+  lastMessageAt: string;
+  createdAt: string;
+}
+
+export interface ChatMessageDto {
+  id: string;
+  sessionId: string;
+  role: 'user' | 'assistant' | string;
+  content: string;
+  citations: CitationDto[];
+  tableAndSql: TableAndSqlPayload | null;
+  chartSpec: ChartSpecPayload | null;
+  proposal: ProposalPayload | null;
+  toolCallsCount: number;
+  createdAt: string;
+}
+
+export interface AgentStatusPayload {
+  message: string;
+}
+
+export interface AgentTokenPayload {
+  text: string;
+}
+
+export interface AgentCitationsPayload {
+  citations: CitationDto[];
+}
+
+export interface AgentDonePayload {
+  sessionId: string;
+  messageId: string;
+}
+
+export interface AgentErrorPayload {
+  code: string;
+  message: string;
+}

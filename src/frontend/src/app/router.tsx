@@ -4,6 +4,7 @@ import { AppShell } from './AppShell';
 import { useAuth } from './AuthContext';
 import { AcceptInvitationPage } from '../features/auth/AcceptInvitationPage';
 import { LoginPage } from '../features/auth/LoginPage';
+import { CopilotPage } from '../features/copilot/CopilotPage';
 import { DashboardPage, FeatureStubPage } from '../features/dashboard/DashboardPage';
 import { DocumentVaultPage } from '../features/documents/DocumentVaultPage';
 import { OrdersPage } from '../features/erp/OrdersPage';
@@ -78,16 +79,8 @@ export function AppRouter() {
               </RequireOwner>
             }
           />
-          <Route
-            path="assistant"
-            element={
-              <FeatureStubPage
-                title="Trợ lý AI (LangGraph & Text-to-SQL + RAG)"
-                phase="Giai đoạn 3"
-                description="Giao diện hội thoại đa lượt với trợ lý AI, trích dẫn tài liệu và truy vấn dữ liệu an toàn theo vai trò."
-              />
-            }
-          />
+          <Route path="assistant" element={<CopilotPage />} />
+          <Route path="copilot" element={<CopilotPage />} />
           <Route path="documents" element={<DocumentVaultPage />} />
           <Route
             path="alerts"

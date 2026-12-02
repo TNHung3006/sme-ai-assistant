@@ -107,6 +107,13 @@ public sealed class DocumentService : IDocumentService
                 "accessLevel must be PublicInternal, Sales, Warehouse, Finance, or ExecutiveConfidential.");
         }
 
+        if (!DocumentAccessLevels.CanRoleAccess(role, normalizedAccessLevel))
+        {
+            return Result<DocumentDto>.Failure(
+                "ACCESS_LEVEL_FORBIDDEN",
+                $"Role '{role}' is not permitted to upload a document with access level '{normalizedAccessLevel}'.");
+        }
+
         var readResult = await ValidateAndBufferFileAsync(fileStream, fileName, contentType, fileSize, ct)
             .ConfigureAwait(false);
         if (readResult.IsFailure || readResult.Value is null)
@@ -249,6 +256,15 @@ public sealed class DocumentService : IDocumentService
             return Result<DocumentDto>.Failure(
                 "DOCUMENT_ACCESS_DENIED",
                 $"Role '{role}' is not permitted to upload a version for access level '{activeReference.AccessLevel}'.");
+        }
+
+        if (normalizedAccessLevel is not null &&
+            !string.Equals(normalizedAccessLevel, activeReference.AccessLevel, StringComparison.Ordinal) &&
+            !string.Equals(role, WorkspaceRoles.Owner, StringComparison.Ordinal))
+        {
+            return Result<DocumentDto>.Failure(
+                "ACCESS_LEVEL_FORBIDDEN",
+                "Only workspace Owner can change document access level when uploading a new version.");
         }
 
         var file = readResult.Value;

@@ -124,6 +124,7 @@ public sealed partial class StructureAwareChunker : IStructureAwareChunker
                         : ExtractTailTokens(string.Join("\n\n", currentBlocks), overlapTokens);
 
                     FlushCurrent();
+                    sectionChanged = false;
                     currentPage = section.PageNumber;
                     currentSectionTitle = section.SectionTitle;
 

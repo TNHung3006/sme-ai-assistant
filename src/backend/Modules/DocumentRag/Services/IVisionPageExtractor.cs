@@ -36,6 +36,7 @@ public sealed class VisionModelPageExtractor : IVisionPageExtractor
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 
+        var base64Payload = Convert.ToBase64String(pdfBytes);
         var payload = new
         {
             model,
@@ -44,7 +45,23 @@ public sealed class VisionModelPageExtractor : IVisionPageExtractor
                 new
                 {
                     role = "user",
-                    content = $"Extract all readable text and Markdown tables from PDF page {pageNumber} (tenant {tenantId:D}, payload {pdfBytes.Length} bytes)."
+                    content = new object[]
+                    {
+                        new
+                        {
+                            type = "text",
+                            text = $"Extract all readable text and Markdown tables from PDF page {pageNumber} (tenant {tenantId:D})."
+                        },
+                        new
+                        {
+                            type = "file",
+                            file = new
+                            {
+                                filename = $"document-page-{pageNumber}.pdf",
+                                file_data = $"data:application/pdf;base64,{base64Payload}"
+                            }
+                        }
+                    }
                 }
             },
             temperature = 0

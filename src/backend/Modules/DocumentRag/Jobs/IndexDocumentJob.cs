@@ -22,6 +22,7 @@ public sealed class IndexDocumentJob
     private readonly IDocumentParser _parser;
     private readonly IStructureAwareChunker _chunker;
     private readonly IEmbeddingProvider _embeddingProvider;
+    private readonly IQuotaService _quotaService;
     private readonly IAuditWriter _auditWriter;
     private readonly TimeProvider _timeProvider;
 
@@ -32,6 +33,7 @@ public sealed class IndexDocumentJob
         IDocumentParser parser,
         IStructureAwareChunker chunker,
         IEmbeddingProvider embeddingProvider,
+        IQuotaService quotaService,
         IAuditWriter auditWriter,
         TimeProvider timeProvider)
     {
@@ -41,6 +43,7 @@ public sealed class IndexDocumentJob
         _parser = parser;
         _chunker = chunker;
         _embeddingProvider = embeddingProvider;
+        _quotaService = quotaService;
         _auditWriter = auditWriter;
         _timeProvider = timeProvider;
     }
@@ -95,6 +98,20 @@ public sealed class IndexDocumentJob
             {
                 var vector = await _embeddingProvider.EmbedAsync(chunk.Content, ct).ConfigureAwait(false);
                 embeddedChunks.Add((chunk, vector));
+            }
+
+            var totalEmbeddingTokens = chunks.Sum(c => Math.Max(1, c.TokenCount));
+            if (totalEmbeddingTokens > 0)
+            {
+                await _quotaService.RecordUsageAsync(new AiUsageRecord(
+                    tenantId,
+                    null,
+                    OperationType: "DocumentEmbedding",
+                    ModelName: "text-embedding",
+                    PromptTokens: 0,
+                    CompletionTokens: 0,
+                    EmbeddingTokens: totalEmbeddingTokens,
+                    EstimatedCostUsd: 0m), ct).ConfigureAwait(false);
             }
         }
         catch (QuotaExceededException ex)

@@ -1,7 +1,11 @@
+using System.Net;
+using System.Net.Http;
 using System.Text;
+using System.Text.Json;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
+using Microsoft.Extensions.Configuration;
 using SmeAssistant.Modules.DocumentRag.Contracts;
 using SmeAssistant.Modules.DocumentRag.Domain;
 using SmeAssistant.Modules.DocumentRag.Services;
@@ -117,6 +121,100 @@ public sealed class ChunkerAndParserTests
         Assert.Equal([2], spyVision.CalledPages);
     }
 
+    [Fact]
+    public async Task VisionModelPageExtractor_AttachesBase64PdfPayloadInMultimodalRequest()
+    {
+        var pdfBytes = Encoding.UTF8.GetBytes("%PDF-1.4\nFAKE_SCAN_BYTES_12345");
+        var expectedBase64 = Convert.ToBase64String(pdfBytes);
+
+        var handler = new StubVisionHttpMessageHandler("""
+            {
+              "choices": [
+                {
+                  "message": {
+                    "content": "Noi dung OCR trich xuat tu multimodal API."
+                  }
+                }
+              ]
+            }
+            """);
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Ai:VisionEndpoint"] = "https://vision.example.local/v1/chat/completions",
+                ["Ai:VisionApiKey"] = "test-vision-key",
+                ["Ai:VisionModel"] = "gpt-4o-mini"
+            })
+            .Build();
+
+        var extractor = new VisionModelPageExtractor(new StubHttpClientFactory(handler), config);
+        var text = await extractor.ExtractPageTextAsync(pdfBytes, pageNumber: 2, Guid.NewGuid(), CancellationToken.None);
+
+        Assert.Equal("Noi dung OCR trich xuat tu multimodal API.", text);
+        Assert.NotNull(handler.CapturedBody);
+        Assert.Contains(expectedBase64, handler.CapturedBody, StringComparison.Ordinal);
+        Assert.Contains("data:application/pdf;base64,", handler.CapturedBody, StringComparison.Ordinal);
+
+        using var reqJson = JsonDocument.Parse(handler.CapturedBody!);
+        var contentParts = reqJson.RootElement.GetProperty("messages")[0].GetProperty("content");
+        Assert.Equal(JsonValueKind.Array, contentParts.ValueKind);
+        Assert.True(contentParts.GetArrayLength() >= 2);
+    }
+
+    [Fact]
+    public void Chunker_SmallSectionFollowedByMultiChunkSection_Preserves100TokenOverlap()
+    {
+        var smallIntro = string.Join(" ", Enumerable.Range(1, 100).Select(i => $"gioithieu{i}"));
+
+        // Multi-paragraph section (~1950 tokens across 7 paragraphs of ~280 tokens each)
+        // Forces 3+ flushes inside Section 2 via normal block accumulation (not oversized single block)
+        var paragraphs = Enumerable.Range(0, 7)
+            .Select(p => string.Join(" ", Enumerable.Range(1, 280).Select(i => $"sec2p{p}t{i}")))
+            .ToList();
+        var section2Content = "# 2. Quy dinh chi tiet\n\n" + string.Join("\n\n", paragraphs);
+
+        var parsed = new ParsedDocument(
+            PageCount: 2,
+            Sections:
+            [
+                new ParsedSection(1, "1. Gioi thieu", $"# 1. Gioi thieu\n\n{smallIntro}"),
+                new ParsedSection(2, "2. Quy dinh chi tiet", section2Content)
+            ]);
+
+        IStructureAwareChunker chunker = new StructureAwareChunker();
+        var chunks = chunker.Chunk(parsed, minTokens: 500, maxTokens: 800, overlapTokens: 100);
+
+        var section2Chunks = chunks.Where(c => c.SectionTitle == "2. Quy dinh chi tiet").ToList();
+        Assert.True(section2Chunks.Count >= 3, $"Expected at least 3 chunks in section 2, got {section2Chunks.Count}");
+
+        // Verify 100-token overlap between chunk 2 and chunk 3 of section 2 (indices 1 and 2)
+        var secondTokens = section2Chunks[1].Content.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var thirdTokens = section2Chunks[2].Content.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var tail = secondTokens.TakeLast(100).ToHashSet(StringComparer.Ordinal);
+        var overlapCount = thirdTokens.Take(110).Count(t => tail.Contains(t));
+        Assert.Equal(100, overlapCount);
+    }
+
+    [Fact]
+    public async Task CompositeParser_LowTextDensityPdfPage_RecordsVisionQuotaUsage()
+    {
+        using var pdfStream = BuildTwoPagePdfStream(
+            page1Text: "Day la trang hop dong co du noi dung van ban tren bon muoi ky tu khong tinh khoang trang.",
+            page2Text: "Scan");
+
+        var quotaSpy = new AlwaysAllowedQuotaService();
+        var spyVision = new SpyVisionPageExtractor("Noi dung OCR tu hinh anh trang 2 voi muoi token du lieu.");
+        var parser = CreateParser(spyVision, quotaSpy);
+
+        await parser.ParseAsync(pdfStream, DocumentUploadLimits.PdfMimeType, forceVisionOcr: false, CancellationToken.None);
+
+        var usage = Assert.Single(quotaSpy.RecordedUsages);
+        Assert.Equal("DocumentVisionOcr", usage.OperationType);
+        Assert.True(usage.PromptTokens > 0);
+        Assert.True(usage.CompletionTokens > 0);
+    }
+
     private static CompositeDocumentParser CreateParser(IVisionPageExtractor visionExtractor, IQuotaService quotaService)
     {
         var tenantContext = new MutableTenantContext();
@@ -213,13 +311,53 @@ public sealed class ChunkerAndParserTests
 
     private sealed class AlwaysAllowedQuotaService : IQuotaService
     {
+        public List<AiUsageRecord> RecordedUsages { get; } = [];
+
         public Task<QuotaCheckResult> CheckAvailableAsync(Guid tenantId, CancellationToken ct = default)
             => Task.FromResult(new QuotaCheckResult(true, 1_000_000, 0, 0.0));
 
         public Task RecordUsageAsync(AiUsageRecord record, CancellationToken ct = default)
-            => Task.CompletedTask;
+        {
+            RecordedUsages.Add(record);
+            return Task.CompletedTask;
+        }
 
         public Task ResumePausedDocumentsAsync(Guid tenantId, CancellationToken ct = default)
             => Task.CompletedTask;
+    }
+
+    private sealed class StubHttpClientFactory : IHttpClientFactory
+    {
+        private readonly HttpMessageHandler _handler;
+
+        public StubHttpClientFactory(HttpMessageHandler handler)
+        {
+            _handler = handler;
+        }
+
+        public HttpClient CreateClient(string name) => new(_handler, disposeHandler: false);
+    }
+
+    private sealed class StubVisionHttpMessageHandler : HttpMessageHandler
+    {
+        private readonly string _responseJson;
+        public string? CapturedBody { get; private set; }
+
+        public StubVisionHttpMessageHandler(string responseJson)
+        {
+            _responseJson = responseJson;
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            CapturedBody = request.Content is null
+                ? null
+                : await request.Content.ReadAsStringAsync(cancellationToken);
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(_responseJson, Encoding.UTF8, "application/json")
+            };
+        }
     }
 }

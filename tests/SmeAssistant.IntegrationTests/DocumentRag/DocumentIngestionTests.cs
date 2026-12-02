@@ -328,6 +328,123 @@ public sealed class DocumentIngestionTests
         Assert.Contains("hnsw", sql, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task UploadAndVersion_NonOwnerUnauthorizedAccessLevel_Returns403Forbidden()
+    {
+        await using var app = new DocumentRagTestFactory();
+        await app.InitializeAsync();
+        var tenant = await app.BootstrapTenantWithAllRolesAsync("Acl Upload Alpha", "acl-upload-alpha");
+
+        using var ownerClient = app.CreateAuthorizedClient(tenant.OwnerToken);
+        using var financeClient = app.CreateAuthorizedClient(tenant.AccountantToken);
+        using var salesClient = app.CreateAuthorizedClient(tenant.Sales1Token);
+
+        var pdfBytes = BuildPdfBytes("Document content for access level upload authorization verification.");
+
+        // 1. SalesStaff cannot upload Finance or ExecutiveConfidential documents
+        var salesUploadFin = await PostDocumentAsync(
+            salesClient,
+            "/api/v1/documents",
+            "sales-trying-fin.pdf",
+            DocumentUploadLimits.PdfMimeType,
+            pdfBytes,
+            title: "Unauthorized Finance Upload",
+            docType: DocumentTypes.Invoice,
+            accessLevel: DocumentAccessLevels.Finance);
+        Assert.Equal(HttpStatusCode.Forbidden, salesUploadFin.StatusCode);
+
+        var salesUploadExec = await PostDocumentAsync(
+            salesClient,
+            "/api/v1/documents",
+            "sales-trying-exec.pdf",
+            DocumentUploadLimits.PdfMimeType,
+            pdfBytes,
+            title: "Unauthorized Exec Upload",
+            docType: DocumentTypes.Policy,
+            accessLevel: DocumentAccessLevels.ExecutiveConfidential);
+        Assert.Equal(HttpStatusCode.Forbidden, salesUploadExec.StatusCode);
+
+        // 2. Accountant CAN upload Finance document
+        var finDoc = await UploadAndReadAsync(
+            financeClient,
+            "fin-doc-v1.pdf",
+            pdfBytes,
+            "Finance Policy",
+            DocumentTypes.Policy,
+            DocumentAccessLevels.Finance);
+
+        // 3. Accountant CANNOT escalate or change AccessLevel when uploading a new version
+        var finEscalateResp = await PostDocumentAsync(
+            financeClient,
+            $"/api/v1/documents/{finDoc.VersionGroupId}/versions",
+            "fin-doc-v2.pdf",
+            DocumentUploadLimits.PdfMimeType,
+            pdfBytes,
+            title: "Finance Policy v2",
+            docType: DocumentTypes.Policy,
+            accessLevel: DocumentAccessLevels.ExecutiveConfidential);
+        Assert.Equal(HttpStatusCode.Forbidden, finEscalateResp.StatusCode);
+
+        var finDowngradeResp = await PostDocumentAsync(
+            financeClient,
+            $"/api/v1/documents/{finDoc.VersionGroupId}/versions",
+            "fin-doc-v2-pub.pdf",
+            DocumentUploadLimits.PdfMimeType,
+            pdfBytes,
+            title: "Finance Policy v2 Public",
+            docType: DocumentTypes.Policy,
+            accessLevel: DocumentAccessLevels.PublicInternal);
+        Assert.Equal(HttpStatusCode.Forbidden, finDowngradeResp.StatusCode);
+
+        // 4. Owner CAN change AccessLevel on a new version
+        var ownerVersionResp = await PostDocumentAsync(
+            ownerClient,
+            $"/api/v1/documents/{finDoc.VersionGroupId}/versions",
+            "fin-doc-v2-owner.pdf",
+            DocumentUploadLimits.PdfMimeType,
+            pdfBytes,
+            title: "Finance Policy v2 Owner",
+            docType: DocumentTypes.Policy,
+            accessLevel: DocumentAccessLevels.ExecutiveConfidential);
+        Assert.Equal(HttpStatusCode.Created, ownerVersionResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task IndexDocument_RecordsQuotaUsageForVisionOcrAndEmbeddings()
+    {
+        var recordingQuota = new RecordingQuotaService();
+        await using var app = new DocumentRagTestFactory(services =>
+        {
+            services.RemoveAll<IQuotaService>();
+            services.AddScoped<IQuotaService>(_ => recordingQuota);
+        });
+        await app.InitializeAsync();
+        var tenant = await app.BootstrapTenantWithAllRolesAsync("Quota Record Alpha", "quota-record-alpha");
+
+        using var ownerClient = app.CreateAuthorizedClient(tenant.OwnerToken);
+
+        var lowTextPdfBytes = BuildPdfBytes("Scan");
+        var doc = await UploadAndReadAsync(
+            ownerClient,
+            "scanned-record.pdf",
+            lowTextPdfBytes,
+            "Scanned Doc",
+            DocumentTypes.Invoice,
+            DocumentAccessLevels.Finance);
+
+        await RunIndexJobAsync(app, tenant.TenantId, doc.Id);
+
+        Assert.Contains(recordingQuota.Records, r =>
+            r.TenantId == tenant.TenantId &&
+            r.OperationType == "DocumentVisionOcr" &&
+            r.PromptTokens > 0);
+
+        Assert.Contains(recordingQuota.Records, r =>
+            r.TenantId == tenant.TenantId &&
+            r.OperationType == "DocumentEmbedding" &&
+            r.EmbeddingTokens > 0);
+    }
+
     private static async Task<DocumentDto> UploadAndReadAsync(
         HttpClient client,
         string fileName,
@@ -387,6 +504,23 @@ public sealed class DocumentIngestionTests
 
         public Task RecordUsageAsync(AiUsageRecord record, CancellationToken ct = default)
             => Task.CompletedTask;
+
+        public Task ResumePausedDocumentsAsync(Guid tenantId, CancellationToken ct = default)
+            => Task.CompletedTask;
+    }
+
+    private sealed class RecordingQuotaService : IQuotaService
+    {
+        public List<AiUsageRecord> Records { get; } = [];
+
+        public Task<QuotaCheckResult> CheckAvailableAsync(Guid tenantId, CancellationToken ct = default)
+            => Task.FromResult(new QuotaCheckResult(true, 1_000_000, 0, 0.0));
+
+        public Task RecordUsageAsync(AiUsageRecord record, CancellationToken ct = default)
+        {
+            Records.Add(record);
+            return Task.CompletedTask;
+        }
 
         public Task ResumePausedDocumentsAsync(Guid tenantId, CancellationToken ct = default)
             => Task.CompletedTask;

@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Hangfire;
 using Hangfire.InMemory;
 using Hangfire.Logging;
@@ -6,6 +7,9 @@ using Hangfire.Server;
 using Hangfire.States;
 using Hangfire.Storage;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 using SmeAssistant.Api.Authorization;
 using SmeAssistant.Api.Endpoints;
 using SmeAssistant.Api.Extensions;
@@ -108,7 +112,19 @@ builder.Services.AddHangfire((sp, config) =>
 
 builder.Services.AddHostedService<ConditionalHangfireServerHostedService>();
 
+var isBootstrapCli = args.Any(a => string.Equals(a, "--bootstrap-schema", StringComparison.OrdinalIgnoreCase));
+var autoCreateSchema = builder.Configuration.GetValue("Database:AutoCreateSchema", false);
+
 var app = builder.Build();
+
+if (isBootstrapCli || autoCreateSchema)
+{
+    await SchemaBootstrapRunner.EnsureAllSchemasCreatedAsync(app.Services);
+    if (isBootstrapCli)
+    {
+        return;
+    }
+}
 
 app.UseAuthentication();
 app.UseMiddleware<TenantContextMiddleware>();
@@ -153,6 +169,50 @@ if (app.Configuration.GetValue("Hangfire:EnableServer", true))
 app.Run();
 
 public partial class Program;
+
+public static class SchemaBootstrapRunner
+{
+    public static async Task EnsureAllSchemasCreatedAsync(
+        IServiceProvider serviceProvider,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(serviceProvider);
+
+        using var scope = serviceProvider.CreateScope();
+        var sp = scope.ServiceProvider;
+
+        var identityDb = sp.GetRequiredService<IdentityDbContext>();
+        await identityDb.Database.EnsureCreatedAsync(ct).ConfigureAwait(false);
+
+        await EnsureModuleTablesCreatedAsync(sp.GetRequiredService<ErpDbContext>(), ct).ConfigureAwait(false);
+        await EnsureModuleTablesCreatedAsync(sp.GetRequiredService<DocumentRagDbContext>(), ct).ConfigureAwait(false);
+        await EnsureModuleTablesCreatedAsync(sp.GetRequiredService<AiAgentDbContext>(), ct).ConfigureAwait(false);
+        await EnsureModuleTablesCreatedAsync(sp.GetRequiredService<AnomalyAutomationDbContext>(), ct).ConfigureAwait(false);
+    }
+
+    private static async Task EnsureModuleTablesCreatedAsync(DbContext dbContext, CancellationToken ct)
+    {
+        if (!dbContext.Database.IsRelational())
+        {
+            await dbContext.Database.EnsureCreatedAsync(ct).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            var creator = dbContext.GetService<IRelationalDatabaseCreator>();
+            await creator.CreateTablesAsync(ct).ConfigureAwait(false);
+        }
+        catch (PostgresException ex) when (ex.SqlState is "42P07" or "42710")
+        {
+            // Schema tables or indexes already exist (idempotent bootstrap).
+        }
+        catch (DbException ex) when (ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase))
+        {
+            // SQLite table already exists (idempotent bootstrap).
+        }
+    }
+}
 
 internal sealed class ConditionalHangfireServerHostedService : IHostedService, IDisposable
 {

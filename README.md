@@ -66,34 +66,45 @@ Các nhóm biến quan trọng trong `infra/.env`:
   - `Ai__VisionEndpoint`, `Ai__VisionApiKey`, `Ai__VisionModel`: Mô hình OCR đa phương thức cho trang PDF scan.
 - **MinIO & SMTP:**
   - `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `MINIO_BUCKET=sme-documents`.
-  - `Smtp__Host`, `Smtp__Port`, `Smtp__FromEmail`, `Smtp__FromName` (mặc định trỏ về Mailpit trong Docker Compose).
+  - `Smtp__Host`, `Smtp__Port`, `Smtp__FromEmail`, `Smtp__FromName`: Cấu hình SMTP cho chạy cục bộ ngoài Docker (`localhost:1025`).
+  - `DOCKER_SMTP_HOST`, `DOCKER_SMTP_PORT`: Biến ghi đè riêng cho container `api` trong `docker-compose.yml` (mặc định tự động trỏ về `mailpit:1025` khi không đặt; đặt sang SMTP/Resend thật khi triển khai production).
 
 ---
 
 ## 4. Khởi Chạy Nhanh Bằng Docker Compose
 
-### Bước 1: Khởi chạy toàn bộ stack
+### Bước 1: Khởi chạy hạ tầng lưu trữ & build image
+```bash
+docker compose -f infra/docker-compose.yml --env-file infra/.env up -d --build postgres minio redis mailpit
+```
+> Lưu ý: Trong lần khởi tạo volume PostgreSQL đầu tiên, `01_extensions_and_roles.sql` và `infra/postgres-init/02_set_role_passwords.sh` tự động cài `vector`, `pg_trgm`, `unaccent` và tạo các role (`app_rw_role`, `analytics_view_owner`, `ai_connector`, `ai_ro_*`).
+
+### Bước 2: Khởi tạo Schema (5 DbContext), RLS Policies, Analytical Views & Dữ liệu Demo
+Chạy lệnh bootstrap schema một lần với quyền `postgres` để tạo toàn bộ bảng cho 5 module (`IdentityTenancy`, `ErpCore`, `DocumentRag`, `AiAgent`, `AnomalyAutomation`), sau đó áp dụng RLS, Views và Seed theo đúng thứ tự:
+
+```bash
+# 1. Tạo toàn bộ bảng cho 5 DbContext và thoát sạch (--bootstrap-schema)
+docker compose -f infra/docker-compose.yml --env-file infra/.env run --rm \
+  -e ConnectionStrings__DefaultConnection="Host=postgres;Port=5432;Database=sme_assistant;Username=postgres;Password=postgres" \
+  api dotnet SmeAssistant.Api.dll --bootstrap-schema
+
+# 2. Áp dụng FORCE RLS, 10 Analytical Views và dữ liệu demo (Minh An & Thịnh Phát)
+docker exec -i sme-assistant-postgres psql -U postgres -d sme_assistant < database/scripts/02_rls_policies.sql
+docker exec -i sme-assistant-postgres psql -U postgres -d sme_assistant < database/scripts/03_analytical_views.sql
+docker exec -i sme-assistant-postgres psql -U postgres -d sme_assistant < database/seed/seed_demo_tenants.sql
+```
+
+### Bước 3: Khởi chạy Backend API & Frontend Nginx
 ```bash
 docker compose -f infra/docker-compose.yml --env-file infra/.env up -d --build
 ```
-Các dịch vụ được khởi tạo:
+Các dịch vụ sẵn sàng tại:
 - **Frontend (Nginx):** `http://localhost:80` (proxy `/api/` với `proxy_buffering off` cho SSE và `/hubs/` cho SignalR WebSocket)
 - **Backend API (.NET 8):** `http://localhost:8080/health`
 - **PostgreSQL 16 (pgvector):** `localhost:5432`
 - **MinIO Console / API:** `http://localhost:9001` / `http://localhost:9000`
 - **Redis 7:** `localhost:6379`
 - **Mailpit Web UI / SMTP:** `http://localhost:8025` / `localhost:1025`
-
-> Lưu ý: Trong lần khởi tạo volume PostgreSQL đầu tiên, `01_extensions_and_roles.sql` và `infra/postgres-init/02_set_role_passwords.sh` tự động cài `vector`, `pg_trgm`, `unaccent` và tạo các role (`app_rw_role`, `analytics_view_owner`, `ai_connector`, `ai_ro_*`).
-
-### Bước 2: Áp dụng RLS Policies, Analytical Views & Dữ liệu Demo
-Sau khi schema bảng đã được tạo (từ migration / `EnsureCreated`), chạy các script SQL theo đúng thứ tự:
-
-```bash
-docker exec -i sme-assistant-postgres psql -U postgres -d sme_assistant < database/scripts/02_rls_policies.sql
-docker exec -i sme-assistant-postgres psql -U postgres -d sme_assistant < database/scripts/03_analytical_views.sql
-docker exec -i sme-assistant-postgres psql -U postgres -d sme_assistant < database/seed/seed_demo_tenants.sql
-```
 
 ### Tài Khoản Demo (Mật khẩu chung: `Demo@123456`)
 - **Platform Admin:** `admin@sme-assistant.vn`

@@ -99,8 +99,8 @@ services:
       DocumentStorage__AccessKey: ${MINIO_ROOT_USER:-minioadmin}
       DocumentStorage__SecretKey: ${MINIO_ROOT_PASSWORD:-minioadmin}
       DocumentStorage__BucketName: ${MINIO_BUCKET:-sme-documents}
-      Smtp__Host: ${Smtp__Host:-mailpit}
-      Smtp__Port: ${Smtp__Port:-1025}
+      Smtp__Host: ${DOCKER_SMTP_HOST:-mailpit}
+      Smtp__Port: ${DOCKER_SMTP_PORT:-1025}
       Smtp__FromEmail: ${Smtp__FromEmail:-noreply@sme-assistant.local}
       Smtp__FromName: ${Smtp__FromName:-SME Assistant Platform}
       Jwt__Issuer: ${Jwt__Issuer:-SmeAssistant}

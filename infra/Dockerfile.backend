@@ -1,0 +1,47 @@
+# syntax=docker/dockerfile:1
+
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+
+# Copy project files first for NuGet restore layer caching
+COPY src/backend/SmeAssistant.SharedKernel/SmeAssistant.SharedKernel.csproj src/backend/SmeAssistant.SharedKernel/
+COPY src/backend/Modules/IdentityTenancy/IdentityTenancy.csproj src/backend/Modules/IdentityTenancy/
+COPY src/backend/Modules/ErpCore/ErpCore.csproj src/backend/Modules/ErpCore/
+COPY src/backend/Modules/DocumentRag/DocumentRag.csproj src/backend/Modules/DocumentRag/
+COPY src/backend/Modules/AiAgent/AiAgent.csproj src/backend/Modules/AiAgent/
+COPY src/backend/Modules/AnomalyAutomation/AnomalyAutomation.csproj src/backend/Modules/AnomalyAutomation/
+COPY src/backend/SmeAssistant.Api/SmeAssistant.Api.csproj src/backend/SmeAssistant.Api/
+
+RUN dotnet restore src/backend/SmeAssistant.Api/SmeAssistant.Api.csproj
+
+# Copy backend source and publish release artifact
+COPY src/backend/ src/backend/
+RUN dotnet publish src/backend/SmeAssistant.Api/SmeAssistant.Api.csproj \
+    -c Release \
+    -o /app/publish \
+    --no-restore
+
+FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /app/storage /app/imports \
+    && chown -R app:app /app
+
+COPY --from=build --chown=app:app /app/publish ./
+COPY --chown=app:app database/scripts/ ./database/scripts/
+COPY --chown=app:app database/seed/ ./database/seed/
+
+USER app
+
+ENV ASPNETCORE_URLS=http://+:8080 \
+    ASPNETCORE_ENVIRONMENT=Production
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+    CMD curl -fsS http://localhost:8080/health || exit 1
+
+ENTRYPOINT ["dotnet", "SmeAssistant.Api.dll"]

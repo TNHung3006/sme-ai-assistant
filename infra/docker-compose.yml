@@ -7,13 +7,16 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-sme_assistant}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      APP_RW_PASSWORD: ${APP_RW_PASSWORD:-app_rw_change_me}
+      AI_CONNECTOR_PASSWORD: ${AI_CONNECTOR_PASSWORD:-ai_connector_change_me}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ../database/scripts/01_extensions_and_roles.sql:/docker-entrypoint-initdb.d/01_extensions_and_roles.sql:ro
+      - ./postgres-init/02_set_role_passwords.sh:/docker-entrypoint-initdb.d/02_set_role_passwords.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-sme_assistant}"]
+      test: ["CMD-SHELL", "pg_isready -h localhost -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-sme_assistant}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -68,6 +71,73 @@ services:
       timeout: 5s
       retries: 5
       start_period: 5s
+
+  api:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.backend
+    container_name: sme-assistant-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ASPNETCORE_URLS: http://+:8080
+      Database__Provider: PostgreSql
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-sme_assistant};Username=app_rw_role;Password=${APP_RW_PASSWORD:-app_rw_change_me}
+      ConnectionStrings__AiReadOnly: Host=postgres;Port=5432;Database=${POSTGRES_DB:-sme_assistant};Username=ai_connector;Password=${AI_CONNECTOR_PASSWORD:-ai_connector_change_me}
+      ConnectionStrings__Redis: redis:6379
+      DocumentStorage__Provider: Minio
+      DocumentStorage__Endpoint: http://minio:9000
+      DocumentStorage__AccessKey: ${MINIO_ROOT_USER:-minioadmin}
+      DocumentStorage__SecretKey: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      DocumentStorage__BucketName: ${MINIO_BUCKET:-sme-documents}
+      Smtp__Host: ${Smtp__Host:-mailpit}
+      Smtp__Port: ${Smtp__Port:-1025}
+      Smtp__FromEmail: ${Smtp__FromEmail:-noreply@sme-assistant.local}
+      Smtp__FromName: ${Smtp__FromName:-SME Assistant Platform}
+      Jwt__Issuer: ${Jwt__Issuer:-SmeAssistant}
+      Jwt__Audience: ${Jwt__Audience:-SmeAssistant.Client}
+      Jwt__SigningKey: ${Jwt__SigningKey:-REPLACE_WITH_AT_LEAST_32_CHARS_SECRET_KEY}
+      Jwt__AccessTokenMinutes: ${Jwt__AccessTokenMinutes:-15}
+      Jwt__RefreshTokenDays: ${Jwt__RefreshTokenDays:-7}
+      Ai__ChatEndpoint: ${Ai__ChatEndpoint:-https://api.openai.com/v1}
+      Ai__ChatApiKey: ${Ai__ChatApiKey:-}
+      Ai__ChatModel: ${Ai__ChatModel:-gpt-4o-mini}
+      Ai__EmbeddingEndpoint: ${Ai__EmbeddingEndpoint:-https://api.openai.com/v1/embeddings}
+      Ai__EmbeddingApiKey: ${Ai__EmbeddingApiKey:-}
+      Ai__EmbeddingModel: ${Ai__EmbeddingModel:-text-embedding-3-small}
+      Ai__VisionEndpoint: ${Ai__VisionEndpoint:-https://api.openai.com/v1/chat/completions}
+      Ai__VisionApiKey: ${Ai__VisionApiKey:-}
+      Ai__VisionModel: ${Ai__VisionModel:-gpt-4o-mini}
+      Hangfire__EnableServer: ${Hangfire__EnableServer:-true}
+    ports:
+      - "${API_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.frontend
+    container_name: sme-assistant-frontend
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-80}:80"
 
 volumes:
   postgres_data:

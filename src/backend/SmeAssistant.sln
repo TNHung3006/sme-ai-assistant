@@ -25,6 +25,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AiAgent", "Modules\AiAgent\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AnomalyAutomation", "Modules\AnomalyAutomation\AnomalyAutomation.csproj", "{F5337AA7-AE4B-4E79-8BE8-82FB196CAEA9}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmeAssistant.AiEval", "..\..\tests\SmeAssistant.AiEval\SmeAssistant.AiEval.csproj", "{37F84A5A-BF56-47C4-AC80-EA03E0EE66B5}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -67,6 +69,10 @@ Global
 		{F5337AA7-AE4B-4E79-8BE8-82FB196CAEA9}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{F5337AA7-AE4B-4E79-8BE8-82FB196CAEA9}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{F5337AA7-AE4B-4E79-8BE8-82FB196CAEA9}.Release|Any CPU.Build.0 = Release|Any CPU
+		{37F84A5A-BF56-47C4-AC80-EA03E0EE66B5}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{37F84A5A-BF56-47C4-AC80-EA03E0EE66B5}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{37F84A5A-BF56-47C4-AC80-EA03E0EE66B5}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{37F84A5A-BF56-47C4-AC80-EA03E0EE66B5}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -79,5 +85,6 @@ Global
 		{FDA8A2D6-EF50-4691-AFC9-1A38D8EE6AA0} = {9426AD38-31A2-4FE1-A804-7A123671E8C6}
 		{B2C3D4E5-0009-4000-8000-000000000009} = {9426AD38-31A2-4FE1-A804-7A123671E8C6}
 		{F5337AA7-AE4B-4E79-8BE8-82FB196CAEA9} = {9426AD38-31A2-4FE1-A804-7A123671E8C6}
+		{37F84A5A-BF56-47C4-AC80-EA03E0EE66B5} = {A1B2C3D4-0000-4000-8000-000000000099}
 	EndGlobalSection
 EndGlobal

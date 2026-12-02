@@ -22,7 +22,17 @@ public sealed class HybridRagSearchService : IHybridRagSearchService
 {
     private const int CandidateLimit = 20;
     private const double RrfConstantK = 60.0;
+    private const double MinVectorSimilarity = 0.25;
     private const int MaxTopK = 8;
+
+    private static readonly HashSet<string> VietnameseStopwords = new(StringComparer.Ordinal)
+    {
+        "va", "cua", "cho", "trong", "la", "co", "khong", "cac", "nhung", "theo",
+        "voi", "tu", "den", "ve", "tai", "nay", "do", "duoc", "bi", "da", "se",
+        "dang", "de", "khi", "neu", "nhu", "hoac", "ma", "thi", "bang", "tren",
+        "duoi", "nao", "gi", "ai", "dau", "hay", "nham", "boi", "vi", "nen",
+        "cung", "con", "lai", "ra", "vao", "len", "xuong", "qua", "o"
+    };
 
     private readonly DocumentRagDbContext _db;
     private readonly ITenantContext _tenantContext;
@@ -70,6 +80,7 @@ public sealed class HybridRagSearchService : IHybridRagSearchService
                    ROW_NUMBER() OVER (ORDER BY embedding <=> CAST(@queryVector AS vector) ASC) AS rank_vec
                FROM filtered_chunks
                WHERE embedding IS NOT NULL
+                 AND (1.0 - (embedding <=> CAST(@queryVector AS vector))) >= 0.25
                ORDER BY embedding <=> CAST(@queryVector AS vector) ASC
                LIMIT 20
            ),
@@ -257,6 +268,7 @@ public sealed class HybridRagSearchService : IHybridRagSearchService
                 Chunk = c,
                 Score = ComputeCosineSimilarity(queryEmbedding, c.Embedding!)
             })
+            .Where(x => x.Score >= MinVectorSimilarity)
             .OrderByDescending(x => x.Score)
             .ThenBy(x => x.Chunk.ChunkId)
             .Take(CandidateLimit)
@@ -351,13 +363,19 @@ public sealed class HybridRagSearchService : IHybridRagSearchService
             return 0.0;
         }
 
+        var filteredTokens = queryTokens
+            .Where(t => !VietnameseStopwords.Contains(t))
+            .ToList();
+        var activeTokens = filteredTokens.Count > 0 ? filteredTokens : queryTokens;
+
         var titleFreqs = VietnameseTextNormalizer.BuildTermFrequencies($"{documentTitle} {sectionTitle}");
         var contentFreqs = VietnameseTextNormalizer.BuildTermFrequencies(content);
 
         var matchedDistinct = 0;
+        var matchedExactCode = false;
         double tfScore = 0.0;
 
-        foreach (var token in queryTokens)
+        foreach (var token in activeTokens)
         {
             titleFreqs.TryGetValue(token, out var titleTf);
             contentFreqs.TryGetValue(token, out var contentTf);
@@ -369,9 +387,15 @@ public sealed class HybridRagSearchService : IHybridRagSearchService
 
             matchedDistinct++;
             var weightedTf = (titleTf * 1.5) + contentTf;
-            var exactCodeMultiplier = token.Contains('-', StringComparison.Ordinal) || token.Any(char.IsDigit)
-                ? 2.0
-                : 1.0;
+            var isExactCode = token.Contains('-', StringComparison.Ordinal)
+                || token.Contains('_', StringComparison.Ordinal)
+                || (token.Any(char.IsDigit) && token.Any(char.IsLetter));
+            if (isExactCode)
+            {
+                matchedExactCode = true;
+            }
+
+            var exactCodeMultiplier = isExactCode ? 2.0 : 1.0;
 
             tfScore += (1.0 + Math.Log(weightedTf)) * exactCodeMultiplier;
         }
@@ -381,8 +405,13 @@ public sealed class HybridRagSearchService : IHybridRagSearchService
             return 0.0;
         }
 
-        var coverage = matchedDistinct / (double)queryTokens.Count;
-        var score = (coverage * 2.0) + (tfScore / Math.Max(1, queryTokens.Count));
+        var coverage = matchedDistinct / (double)activeTokens.Count;
+        if (!matchedExactCode && activeTokens.Count >= 3 && (matchedDistinct < 2 || coverage < 0.48))
+        {
+            return 0.0;
+        }
+
+        var score = (coverage * 2.0) + (tfScore / Math.Max(1, activeTokens.Count));
 
         var normalizedFullText = VietnameseTextNormalizer.NormalizeForSearch($"{documentTitle} {sectionTitle} {content}");
         if (normalizedQuery.Length >= 3 && normalizedFullText.Contains(normalizedQuery, StringComparison.Ordinal))

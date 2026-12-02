@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.11" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\backend\SmeAssistant.SharedKernel\SmeAssistant.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\src\backend\Modules\IdentityTenancy\IdentityTenancy.csproj" />
+    <ProjectReference Include="..\..\src\backend\Modules\ErpCore\ErpCore.csproj" />
+    <ProjectReference Include="..\..\src\backend\Modules\DocumentRag\DocumentRag.csproj" />
+    <ProjectReference Include="..\..\src\backend\Modules\AiAgent\AiAgent.csproj" />
+    <ProjectReference Include="..\..\src\backend\Modules\AnomalyAutomation\AnomalyAutomation.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="Datasets\vietnamese_sme_golden_40.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+</Project>

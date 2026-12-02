@@ -247,3 +247,16 @@ CREATE POLICY tenant_isolation_goods_receipt_items ON goods_receipt_items
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON sales_orders, sales_order_items, invoices, purchase_requests, purchase_request_items, goods_receipts, goods_receipt_items TO app_rw_role;
 REVOKE ALL ON sales_orders, sales_order_items, invoices, purchase_requests, purchase_request_items, goods_receipts, goods_receipt_items FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+
+-- 6. ErpCore 2-step Excel/CSV import jobs
+ALTER TABLE import_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE import_jobs FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_import_jobs ON import_jobs;
+CREATE POLICY tenant_isolation_import_jobs ON import_jobs
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON import_jobs TO app_rw_role;
+REVOKE ALL ON import_jobs FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;

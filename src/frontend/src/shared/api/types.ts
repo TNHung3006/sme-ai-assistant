@@ -1,0 +1,348 @@
+export type SystemRole = 'PlatformAdmin' | 'User';
+export type WorkspaceRole = 'Owner' | 'Accountant' | 'WarehouseManager' | 'SalesStaff';
+
+export interface UserProfileDto {
+  id: string;
+  email: string;
+  fullName: string;
+  systemRole: SystemRole | string;
+}
+
+export interface WorkspaceSummaryDto {
+  tenantId: string;
+  tenantName: string;
+  tenantSlug: string;
+  role: WorkspaceRole | string;
+}
+
+export interface AuthResponse {
+  accessToken: string;
+  expiresAt: string;
+  user: UserProfileDto;
+  tenantId: string | null;
+  role: WorkspaceRole | string | null;
+  workspaces: WorkspaceSummaryDto[];
+}
+
+export interface CurrentUserResponse {
+  userId: string;
+  email: string;
+  fullName: string;
+  systemRole: SystemRole | string;
+  tenantId: string | null;
+  role: WorkspaceRole | string | null;
+  workspaces: WorkspaceSummaryDto[];
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+  tenantId?: string | null;
+}
+
+export interface AcceptInvitationRequest {
+  token: string;
+  password: string;
+  fullName: string;
+}
+
+export interface TenantDto {
+  id: string;
+  name: string;
+  slug: string;
+  plan: string;
+  timezone: string;
+  currencyCode: string;
+  replyToEmail: string;
+  monthlyTokenQuota: number;
+  settingsJson: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OwnerInvitationDto {
+  id: string;
+  email: string;
+  role: string;
+  expiresAt: string;
+  inviteToken: string;
+}
+
+export interface ProvisionTenantRequest {
+  name: string;
+  slug: string;
+  plan?: string;
+  timezone?: string;
+  currencyCode?: string;
+  replyToEmail?: string;
+  monthlyTokenQuota?: number;
+  ownerEmail: string;
+  warehousePrMaxQtyLimit?: number | null;
+}
+
+export interface ProvisionTenantResponse {
+  tenant: TenantDto;
+  ownerInvitation: OwnerInvitationDto;
+}
+
+export interface WorkspaceMemberDto {
+  membershipId: string;
+  tenantId: string;
+  userId: string;
+  email: string;
+  fullName: string;
+  role: WorkspaceRole | string;
+  status: string;
+  createdAt: string;
+}
+
+export interface InviteMemberResponse {
+  id: string;
+  tenantId: string;
+  email: string;
+  role: WorkspaceRole | string;
+  expiresAt: string;
+  inviteToken: string;
+}
+
+export interface ProductDto {
+  id: string;
+  tenantId: string;
+  sku: string;
+  name: string;
+  category: string | null;
+  unit: string;
+  costPrice?: number;
+  salePrice: number;
+  reorderPoint: number;
+  leadTimeDays: number;
+  isActive: boolean;
+  externalRefId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateProductRequest {
+  sku: string;
+  name: string;
+  category?: string | null;
+  unit: string;
+  costPrice?: number | null;
+  salePrice: number;
+  reorderPoint?: number;
+  leadTimeDays?: number;
+  isActive?: boolean;
+  externalRefId?: string | null;
+}
+
+export interface WarehouseDto {
+  id: string;
+  tenantId: string;
+  code: string;
+  name: string;
+  address: string | null;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InventoryItemDto {
+  id?: string;
+  warehouseId: string;
+  warehouseCode: string;
+  warehouseName: string;
+  productId: string;
+  productSku: string;
+  productName: string;
+  qtyOnHand?: number;
+  qtyReserved?: number;
+  qtyAvailable: number;
+  updatedAt: string;
+}
+
+export interface CustomerDto {
+  id: string;
+  code: string;
+  name: string;
+  email?: string | null;
+  phone?: string | null;
+  shippingAddress?: string | null;
+  segment?: string | null;
+}
+
+export interface SupplierDto {
+  id: string;
+  tenantId: string;
+  code: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  paymentTermsDays: number;
+}
+
+export interface SalesOrderItemDto {
+  id?: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  qty: number;
+  unitPrice?: number;
+  unitCost?: number;
+  lineTotal?: number;
+}
+
+export interface SalesOrderDto {
+  id: string;
+  tenantId?: string;
+  orderNo: string;
+  customerId: string;
+  customerCode?: string;
+  customerName: string;
+  shippingAddress?: string | null;
+  warehouseId: string;
+  warehouseCode?: string;
+  warehouseName?: string;
+  orderDate: string;
+  origin?: string;
+  status: string;
+  subtotal?: number;
+  discountAmount?: number;
+  taxAmount?: number;
+  totalAmount?: number;
+  totalCost?: number;
+  externalRefId?: string | null;
+  invoiceId?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+  items: SalesOrderItemDto[];
+}
+
+export interface CreateSalesOrderRequest {
+  customerId: string;
+  items: { productId: string; qty: number; unitPrice?: number | null }[];
+  orderNo?: string | null;
+  warehouseId?: string | null;
+  orderDate?: string | null;
+  discountAmount?: number;
+  taxAmount?: number;
+}
+
+export interface PurchaseRequestItemDto {
+  id: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  qtyRequested: number;
+  qtyReceived: number;
+  unitCost?: number;
+  lineTotal?: number;
+}
+
+export interface PurchaseRequestDto {
+  id: string;
+  tenantId: string;
+  requestNo: string;
+  supplierId: string | null;
+  supplierName: string | null;
+  warehouseId: string;
+  warehouseCode: string;
+  warehouseName: string;
+  status: string;
+  source: string;
+  totalQty: number;
+  estimatedAmount?: number;
+  reason: string | null;
+  createdAt: string;
+  updatedAt: string;
+  items: PurchaseRequestItemDto[];
+}
+
+export interface CreatePurchaseRequestCommand {
+  warehouseId?: string | null;
+  supplierId?: string | null;
+  items: { productId: string; qtyRequested: number; unitCost?: number | null }[];
+  reason?: string | null;
+  autoApprove?: boolean;
+}
+
+export interface GoodsReceiptItemDto {
+  id: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  qtyReceived: number;
+  unitCost?: number;
+}
+
+export interface GoodsReceiptDto {
+  id: string;
+  tenantId: string;
+  receiptNo: string;
+  purchaseRequestId: string;
+  purchaseRequestNo: string;
+  warehouseId: string;
+  warehouseCode: string;
+  warehouseName: string;
+  supplierId: string | null;
+  supplierName: string | null;
+  receivedAt: string;
+  notes: string | null;
+  items: GoodsReceiptItemDto[];
+}
+
+export interface CreateGoodsReceiptRequest {
+  purchaseRequestId: string;
+  items: { productId: string; qtyReceived: number; unitCost?: number | null }[];
+  supplierId?: string | null;
+  notes?: string | null;
+}
+
+export type ImportEntityType = 'Products' | 'Inventory' | 'Orders' | 'Invoices';
+export type ImportJobStatus = 'Previewed' | 'Processing' | 'Completed' | 'Failed';
+
+export interface ImportTargetFieldDto {
+  key: string;
+  label: string;
+  required: boolean;
+}
+
+export interface ImportRowErrorDto {
+  rowNumber: number;
+  field: string | null;
+  code: string;
+  message: string;
+}
+
+export interface ImportPreviewDto {
+  jobId: string;
+  entityType: ImportEntityType;
+  fileName: string;
+  status: ImportJobStatus;
+  detectedHeaders: string[];
+  availableTargetFields: ImportTargetFieldDto[];
+  suggestedMapping: Record<string, string>;
+  totalRows: number;
+  validRows: number;
+  invalidRows: number;
+  sampleRows: Record<string, string>[];
+  errors: ImportRowErrorDto[];
+  createdAt: string;
+}
+
+export interface ImportJobDto {
+  id: string;
+  tenantId: string;
+  entityType: ImportEntityType;
+  fileName: string;
+  status: ImportJobStatus;
+  columnMapping: Record<string, string>;
+  totalRows: number;
+  insertedRows: number;
+  updatedRows: number;
+  failedRows: number;
+  errors: ImportRowErrorDto[];
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

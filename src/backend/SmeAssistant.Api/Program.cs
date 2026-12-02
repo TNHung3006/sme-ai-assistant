@@ -1,5 +1,10 @@
 using Hangfire;
+using Hangfire.InMemory;
+using Hangfire.Logging;
 using Hangfire.PostgreSql;
+using Hangfire.Server;
+using Hangfire.States;
+using Hangfire.Storage;
 using Microsoft.EntityFrameworkCore;
 using SmeAssistant.Api.Authorization;
 using SmeAssistant.Api.Endpoints;
@@ -79,14 +84,11 @@ builder.Services.AddHangfire((sp, config) =>
     }
     else
     {
-        config.UseInMemoryStorage();
+        config.UseStorage(SharedInMemoryJobStorage.Instance);
     }
 });
 
-if (builder.Configuration.GetValue("Hangfire:EnableServer", true))
-{
-    builder.Services.AddHangfireServer();
-}
+builder.Services.AddHostedService<ConditionalHangfireServerHostedService>();
 
 var app = builder.Build();
 
@@ -110,7 +112,71 @@ app.MapPlatformAdminEndpoints();
 app.MapWorkspaceMemberEndpoints();
 app.MapErpCatalogEndpoints();
 app.MapErpTransactionEndpoints();
+app.MapImportEndpoints();
 
 app.Run();
 
 public partial class Program;
+
+internal sealed class ConditionalHangfireServerHostedService : IHostedService, IDisposable
+{
+    private readonly IServiceProvider _serviceProvider;
+    private readonly IConfiguration _configuration;
+    private BackgroundJobServer? _server;
+
+    public ConditionalHangfireServerHostedService(IServiceProvider serviceProvider, IConfiguration configuration)
+    {
+        _serviceProvider = serviceProvider;
+        _configuration = configuration;
+    }
+
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (_configuration.GetValue("Hangfire:EnableServer", true))
+        {
+            var storage = _serviceProvider.GetRequiredService<JobStorage>();
+            var options = _serviceProvider.GetService<BackgroundJobServerOptions>() ?? new BackgroundJobServerOptions();
+            options.Activator ??= _serviceProvider.GetService<JobActivator>();
+            var processes = _serviceProvider.GetServices<IBackgroundProcess>();
+            _server = new BackgroundJobServer(options, storage, processes);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        if (_server is not null)
+        {
+            _server.SendStop();
+            try
+            {
+                await _server.WaitForShutdownAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Host shutdown timeout elapsed while Hangfire background dispatchers were stopping.
+            }
+        }
+    }
+
+    public void Dispose() => _server?.Dispose();
+}
+
+internal sealed class SharedInMemoryJobStorage : JobStorage
+{
+    public static readonly SharedInMemoryJobStorage Instance = new();
+    private readonly InMemoryStorage _inner = new();
+
+    private SharedInMemoryJobStorage()
+    {
+    }
+
+    public override IMonitoringApi GetMonitoringApi() => _inner.GetMonitoringApi();
+
+    public override IStorageConnection GetConnection() => _inner.GetConnection();
+
+    public override IEnumerable<IStateHandler> GetStateHandlers() => _inner.GetStateHandlers();
+
+    public override void WriteOptionsToLog(ILog logger) => _inner.WriteOptionsToLog(logger);
+}

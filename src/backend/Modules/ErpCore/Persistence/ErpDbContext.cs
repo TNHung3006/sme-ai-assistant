@@ -44,6 +44,7 @@ public sealed class ErpDbContext : DbContext
     public DbSet<PurchaseRequestItem> PurchaseRequestItems => Set<PurchaseRequestItem>();
     public DbSet<GoodsReceipt> GoodsReceipts => Set<GoodsReceipt>();
     public DbSet<GoodsReceiptItem> GoodsReceiptItems => Set<GoodsReceiptItem>();
+    public DbSet<ImportJob> ImportJobs => Set<ImportJob>();
 
     public async Task<T> ExecuteInTransactionAsync<T>(
         Func<CancellationToken, Task<T>> action,
@@ -407,6 +408,27 @@ public sealed class ErpDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.ProductId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<ImportJob>(entity =>
+        {
+            ConfigureTenantScopedEntity(entity, "import_jobs");
+            entity.Property(e => e.EntityType).HasColumnName("entity_type").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.FileName).HasColumnName("file_name").HasMaxLength(255).IsRequired();
+            entity.Property(e => e.FileStorageKey).HasColumnName("file_storage_key").HasMaxLength(500).IsRequired();
+            entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.ColumnMappingJson).HasColumnName("column_mapping_json");
+            entity.Property(e => e.TotalRows).HasColumnName("total_rows").IsRequired();
+            entity.Property(e => e.InsertedRows).HasColumnName("inserted_rows").IsRequired();
+            entity.Property(e => e.UpdatedRows).HasColumnName("updated_rows").IsRequired();
+            entity.Property(e => e.FailedRows).HasColumnName("failed_rows").IsRequired();
+            entity.Property(e => e.ErrorReportJson).HasColumnName("error_report_json");
+            entity.Property(e => e.CreatedBy).HasColumnName("created_by");
+            entity.Property(e => e.CreatedByRole).HasColumnName("created_by_role").HasMaxLength(50);
+            entity.Property(e => e.Version).HasColumnName("version").IsConcurrencyToken().IsRequired();
+
+            entity.HasIndex(e => new { e.TenantId, e.Status });
+            entity.HasIndex(e => new { e.TenantId, e.CreatedAt });
         });
 
         if (string.Equals(Database.ProviderName, "Microsoft.EntityFrameworkCore.Sqlite", StringComparison.Ordinal))

@@ -1,0 +1,189 @@
+import type { AuthResponse } from './types';
+
+const VIETNAMESE_ERROR_MESSAGES: Record<string, string> = {
+  INVALID_CREDENTIALS: 'Email hoặc mật khẩu không đúng.',
+  INVALID_REFRESH_TOKEN: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+  REFRESH_TOKEN_REUSED: 'Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.',
+  REFRESH_TOKEN_EXPIRED: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+  TENANT_ACCESS_DENIED: 'Bạn không có quyền truy cập workspace này.',
+  TENANT_INACTIVE: 'Workspace này đã bị tạm ngưng.',
+  USER_INACTIVE: 'Tài khoản của bạn đã bị vô hiệu hóa.',
+  NO_ACTIVE_WORKSPACE: 'Tài khoản chưa thuộc workspace hoạt động nào.',
+  MEMBERSHIP_REVOKED: 'Quyền truy cập workspace của bạn đã bị thu hồi.',
+  FORBIDDEN_ROLE: 'Vai trò hiện tại không có quyền thực hiện thao tác này.',
+  COST_PRICE_FORBIDDEN: 'Chỉ Chủ doanh nghiệp (Owner) mới được phép nhập cột Giá vốn (cost_price).',
+  UNIT_COST_FORBIDDEN: 'Chỉ Chủ doanh nghiệp (Owner) mới được phép nhập cột Đơn giá vốn (unit_cost).',
+  TENANT_SLUG_EXISTS: 'Mã slug workspace đã tồn tại.',
+  PRODUCT_SKU_EXISTS: 'Mã SKU sản phẩm đã tồn tại.',
+  INSUFFICIENT_STOCK: 'Tồn kho khả dụng không đủ.',
+  LAST_OWNER_PROTECTED: 'Không thể hạ quyền hoặc thu hồi Chủ doanh nghiệp cuối cùng.',
+  INVITATION_NOT_FOUND: 'Lời mời không tồn tại hoặc đã hết hạn.',
+  INVITATION_ALREADY_ACCEPTED: 'Lời mời này đã được chấp nhận trước đó.',
+  UNSUPPORTED_FILE_FORMAT: 'Chỉ hỗ trợ tệp định dạng .xlsx hoặc .csv.',
+  EMPTY_IMPORT_FILE: 'Tệp tải lên rỗng hoặc không có dữ liệu.',
+  FILE_TOO_LARGE: 'Kích thước tệp vượt quá giới hạn 10 MB.',
+  INVALID_IMPORT_STATUS: 'Trạng thái công việc import không hợp lệ.',
+  INVALID_COLUMN_MAPPING: 'Ánh xạ cột không hợp lệ với tiêu đề tệp.',
+};
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+let accessToken: string | null = null;
+let refreshPromise: Promise<AuthResponse | null> | null = null;
+let onSessionRefreshed: ((auth: AuthResponse) => void) | null = null;
+let onSessionExpired: (() => void) | null = null;
+
+export function setAccessToken(token: string | null): void {
+  accessToken = token;
+}
+
+export function getAccessToken(): string | null {
+  return accessToken;
+}
+
+export function registerAuthCallbacks(callbacks: {
+  onRefreshed: (auth: AuthResponse) => void;
+  onExpired: () => void;
+}): void {
+  onSessionRefreshed = callbacks.onRefreshed;
+  onSessionExpired = callbacks.onExpired;
+}
+
+export function translateApiError(code: string | undefined, fallbackMessage?: string): string {
+  if (code && VIETNAMESE_ERROR_MESSAGES[code]) {
+    return VIETNAMESE_ERROR_MESSAGES[code];
+  }
+  return fallbackMessage || 'Đã xảy ra lỗi không xác định. Vui lòng thử lại.';
+}
+
+async function parseErrorResponse(response: Response): Promise<ApiError> {
+  let code = `HTTP_${response.status}`;
+  let serverMessage = response.statusText || 'Lỗi kết nối máy chủ.';
+
+  try {
+    const text = await response.text();
+    if (text) {
+      const parsed = JSON.parse(text) as { code?: string; message?: string; title?: string };
+      if (parsed.code) code = parsed.code;
+      if (parsed.message) serverMessage = parsed.message;
+      else if (parsed.title) serverMessage = parsed.title;
+    }
+  } catch {
+    // Keep default status error when body is not JSON
+  }
+
+  return new ApiError(response.status, code, translateApiError(code, serverMessage));
+}
+
+export async function refreshAccessToken(): Promise<AuthResponse | null> {
+  if (refreshPromise) {
+    return refreshPromise;
+  }
+
+  refreshPromise = (async () => {
+    try {
+      const response = await fetch('/api/v1/auth/refresh', {
+        method: 'POST',
+        credentials: 'include',
+      });
+
+      if (!response.ok) {
+        setAccessToken(null);
+        onSessionExpired?.();
+        return null;
+      }
+
+      const auth = (await response.json()) as AuthResponse;
+      setAccessToken(auth.accessToken);
+      onSessionRefreshed?.(auth);
+      return auth;
+    } catch {
+      return null;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
+}
+
+export interface RequestOptions extends Omit<RequestInit, 'body'> {
+  body?: unknown;
+  skipAuthRefresh?: boolean;
+}
+
+async function executeFetch(path: string, options: RequestOptions): Promise<Response> {
+  const headers = new Headers(options.headers);
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+
+  if (!isFormData && options.body !== undefined && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  if (accessToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${accessToken}`);
+  }
+
+  const body: BodyInit | undefined =
+    options.body === undefined
+      ? undefined
+      : isFormData
+        ? (options.body as FormData)
+        : JSON.stringify(options.body);
+
+  return fetch(path, {
+    ...options,
+    headers,
+    body,
+    credentials: 'include',
+  });
+}
+
+export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  let response = await executeFetch(path, options);
+
+  if (response.status === 401 && !options.skipAuthRefresh && !path.startsWith('/api/v1/auth/login') && !path.startsWith('/api/v1/auth/refresh')) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed?.accessToken) {
+      response = await executeFetch(path, options);
+    }
+  }
+
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  const text = await response.text();
+  if (!text) {
+    return undefined as T;
+  }
+
+  return JSON.parse(text) as T;
+}
+
+export const apiClient = {
+  get: <T>(path: string, options?: RequestOptions) =>
+    apiRequest<T>(path, { ...options, method: 'GET' }),
+  post: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+    apiRequest<T>(path, { ...options, method: 'POST', body }),
+  put: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+    apiRequest<T>(path, { ...options, method: 'PUT', body }),
+  patch: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+    apiRequest<T>(path, { ...options, method: 'PATCH', body }),
+  delete: <T = void>(path: string, options?: RequestOptions) =>
+    apiRequest<T>(path, { ...options, method: 'DELETE' }),
+};

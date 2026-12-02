@@ -5,6 +5,7 @@ using Microsoft.SemanticKernel;
 using SmeAssistant.Modules.AiAgent.Orchestration;
 using SmeAssistant.Modules.AnomalyAutomation.Authorization;
 using SmeAssistant.Modules.AnomalyAutomation.Contracts;
+using SmeAssistant.Modules.AnomalyAutomation.Domain;
 using SmeAssistant.Modules.AnomalyAutomation.Services;
 using SmeAssistant.Modules.IdentityTenancy.Authorization;
 using SmeAssistant.SharedKernel.Contracts;
@@ -95,9 +96,10 @@ public static class ApprovalEndpoints
             IQuotaService quotaService,
             IAgentLlmClient llmClient,
             ITenantContext tenantContext,
+            TimeProvider timeProvider,
             CancellationToken ct) =>
         {
-            if (!tenantContext.TenantId.HasValue)
+            if (!tenantContext.TenantId.HasValue || string.IsNullOrWhiteSpace(tenantContext.WorkspaceRole))
             {
                 return Results.Json(
                     new { code = "TENANT_CONTEXT_MISSING", message = "Workspace tenant context is required." },
@@ -111,6 +113,43 @@ public static class ApprovalEndpoints
             }
 
             var proposal = proposalResult.Value;
+
+            var allowedApproverRoles = proposal.RequiredApproverRole
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var canApprove = string.Equals(tenantContext.WorkspaceRole, WorkspaceRoles.Owner, StringComparison.Ordinal) ||
+                             allowedApproverRoles.Any(r => string.Equals(r, tenantContext.WorkspaceRole, StringComparison.Ordinal));
+            if (!canApprove)
+            {
+                return Results.Json(
+                    new { code = "FORBIDDEN_ROLE", message = "Bạn không có quyền phê duyệt hoặc chỉnh sửa đề xuất này." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            if (proposal.ActionType is not (ActionTypes.SendDebtReminderEmail
+                or ActionTypes.SendContractRenewalEmail
+                or ActionTypes.GenerateAndSendReport))
+            {
+                return Results.Json(
+                    new { code = "INVALID_ACTION_TYPE", message = "Chỉ hỗ trợ viết lại câu chữ cho đề xuất gửi email hoặc báo cáo." },
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            var now = timeProvider.GetUtcNow();
+            if (string.Equals(proposal.Status, ActionProposalStatuses.Expired, StringComparison.Ordinal) ||
+                (string.Equals(proposal.Status, ActionProposalStatuses.PendingApproval, StringComparison.Ordinal) && proposal.ExpiresAt <= now))
+            {
+                return Results.Json(
+                    new { code = "PROPOSAL_EXPIRED", message = "Đề xuất đã hết hạn phê duyệt." },
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+
+            if (!string.Equals(proposal.Status, ActionProposalStatuses.PendingApproval, StringComparison.Ordinal))
+            {
+                return Results.Json(
+                    new { code = "PROPOSAL_ALREADY_PROCESSED", message = $"Không thể viết lại câu chữ cho đề xuất ở trạng thái '{proposal.Status}'." },
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+
             var quota = await quotaService.CheckAvailableAsync(tenantContext.TenantId.Value, ct).ConfigureAwait(false);
             if (!quota.IsAllowed)
             {
@@ -137,25 +176,37 @@ public static class ApprovalEndpoints
             var promptTokens = 0;
             var completionTokens = 0;
             var modelName = "offline-fallback";
+            var llmFailed = false;
 
-            await foreach (var chunk in llmClient.StreamTurnAsync(messages, new Kernel(), allowToolCalls: false, ct)
-                               .ConfigureAwait(false))
+            try
             {
-                if (!string.IsNullOrEmpty(chunk.TextDelta))
+                await foreach (var chunk in llmClient.StreamTurnAsync(messages, new Kernel(), allowToolCalls: false, ct)
+                                   .ConfigureAwait(false))
                 {
-                    sb.Append(chunk.TextDelta);
-                }
+                    if (!string.IsNullOrEmpty(chunk.TextDelta))
+                    {
+                        sb.Append(chunk.TextDelta);
+                    }
 
-                promptTokens += chunk.PromptTokens;
-                completionTokens += chunk.CompletionTokens;
-                if (!string.IsNullOrWhiteSpace(chunk.ModelName))
-                {
-                    modelName = chunk.ModelName;
+                    promptTokens += chunk.PromptTokens;
+                    completionTokens += chunk.CompletionTokens;
+                    if (!string.IsNullOrWhiteSpace(chunk.ModelName))
+                    {
+                        modelName = chunk.ModelName;
+                    }
                 }
             }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                llmFailed = true;
+                modelName = "fallback-on-error";
+            }
 
-            var usedFallback = string.Equals(modelName, "offline-fallback", StringComparison.OrdinalIgnoreCase);
-            var (polishedSubject, polishedBody, parsedOk) = TryParsePolishedJson(sb.ToString(), baseSubject, baseBody);
+            var usedFallback = llmFailed || string.Equals(modelName, "offline-fallback", StringComparison.OrdinalIgnoreCase);
+            var (polishedSubject, polishedBody, parsedOk) = llmFailed
+                ? (baseSubject.Trim(), baseBody, false)
+                : TryParsePolishedJson(sb.ToString(), baseSubject, baseBody);
+
             if (!parsedOk)
             {
                 usedFallback = true;

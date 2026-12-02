@@ -41,7 +41,11 @@ internal static class ProposalPayloadHelper
         "lineTotal",
         "line_total",
         "costPrice",
-        "cost_price"
+        "cost_price",
+        "stockValue",
+        "stock_value",
+        "totalCost",
+        "total_cost"
     };
 
     private static readonly HashSet<string> FinancialReportTypes = new(StringComparer.OrdinalIgnoreCase)

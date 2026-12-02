@@ -89,7 +89,7 @@ public sealed class AnomalyManagementService : IAnomalyManagementService
             .Where(a => AnomalyQueryService.IsVisibleToRole(a.VisibleRoles, role))
             .OrderByDescending(a => AnomalySeverity.Rank(a.Severity))
             .ThenByDescending(a => a.DetectedAt)
-            .Select(MapAnomaly)
+            .Select(a => MapAnomaly(a, role))
             .ToList();
 
         return Result<IReadOnlyList<AnomalyDto>>.Success(visible);
@@ -334,7 +334,7 @@ public sealed class AnomalyManagementService : IAnomalyManagementService
             }),
             OccurredAt: now), ct).ConfigureAwait(false);
 
-        return Result<AnomalyDto>.Success(MapAnomaly(updated));
+        return Result<AnomalyDto>.Success(MapAnomaly(updated, role));
     }
 
     private static bool TryGetTenant(ITenantContext context, out Guid tenantId, out string role)
@@ -351,29 +351,39 @@ public sealed class AnomalyManagementService : IAnomalyManagementService
         return false;
     }
 
-    private static AnomalyDto MapAnomaly(Anomaly a) => new(
-        a.Id,
-        a.TenantId,
-        a.RuleCode,
-        a.DedupKey,
-        a.Severity,
-        a.Title,
-        a.Description,
-        a.Status,
-        a.SnoozedUntil,
-        a.DetectedAt,
-        a.AcknowledgedAt,
-        a.AcknowledgedByUserId,
-        a.ResolvedAt,
-        a.ResolvedByUserId,
-        ScannerTimeHelper.SplitRoles(a.VisibleRoles),
-        a.SuggestedActionType,
-        a.SuggestedProposalId,
-        a.EntityType,
-        a.EntityId,
-        a.MetadataJson,
-        a.CreatedAt,
-        a.UpdatedAt);
+    private static AnomalyDto MapAnomaly(Anomaly a, string callerRole)
+    {
+        var canSeeCostFields = string.Equals(callerRole, WorkspaceRoles.Owner, StringComparison.Ordinal) ||
+                               string.Equals(callerRole, WorkspaceRoles.Accountant, StringComparison.Ordinal);
+
+        var metadataJson = canSeeCostFields
+            ? a.MetadataJson
+            : ProposalPayloadHelper.RedactCostFieldsFromJson(a.MetadataJson);
+
+        return new AnomalyDto(
+            a.Id,
+            a.TenantId,
+            a.RuleCode,
+            a.DedupKey,
+            a.Severity,
+            a.Title,
+            a.Description,
+            a.Status,
+            a.SnoozedUntil,
+            a.DetectedAt,
+            a.AcknowledgedAt,
+            a.AcknowledgedByUserId,
+            a.ResolvedAt,
+            a.ResolvedByUserId,
+            ScannerTimeHelper.SplitRoles(a.VisibleRoles),
+            a.SuggestedActionType,
+            a.SuggestedProposalId,
+            a.EntityType,
+            a.EntityId,
+            metadataJson,
+            a.CreatedAt,
+            a.UpdatedAt);
+    }
 
     private static TenantAlertRuleDto MapRule(TenantAlertRule r) => new(
         r.Id,

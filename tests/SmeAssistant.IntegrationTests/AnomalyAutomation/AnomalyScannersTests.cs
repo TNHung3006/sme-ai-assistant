@@ -337,6 +337,18 @@ public sealed class AnomalyScannersTests
             $"/api/v1/approvals/{deadAnomaly.SuggestedProposalId}", JsonWebOptions))!;
         Assert.Equal(ActionTypes.GenerateAndSendReport, proposal.ActionType);
         Assert.Equal(WorkspaceRoles.Owner, proposal.RequiredApproverRole);
+
+        // Owner sees stockValue in MetadataJson, while WarehouseManager MUST NOT see any cost/valuation fields
+        Assert.Contains("stockValue", deadAnomaly.MetadataJson, StringComparison.OrdinalIgnoreCase);
+
+        using var whClient = app.CreateAuthorizedClient(tenant.WarehouseToken);
+        var whAnomalies = (await whClient.GetFromJsonAsync<List<AnomalyDto>>("/api/v1/anomalies", JsonWebOptions))!;
+        var whDeadAnomaly = Assert.Single(whAnomalies, a => a.RuleCode == AnomalyRuleCodes.DeadStock);
+        Assert.DoesNotContain("stockValue", whDeadAnomaly.MetadataJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("costPrice", whDeadAnomaly.MetadataJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("unitCost", whDeadAnomaly.MetadataJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("estimatedAmount", whDeadAnomaly.MetadataJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("totalCost", whDeadAnomaly.MetadataJson, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -657,6 +669,115 @@ public sealed class AnomalyScannersTests
         }
     }
 
+    [Fact]
+    public async Task PolishDraft_EnforcesTypeStateRoleGuards_AndFallsBackGracefullyOnLlmException()
+    {
+        await using var app = new ScannerTestFactory();
+        await app.InitializeAsync();
+        app.Clock.SetUtcNow(new DateTimeOffset(2026, 12, 2, 3, 0, 0, TimeSpan.Zero));
+
+        var tenant = await app.BootstrapTenantWithAllRolesAsync("Polish Guard Co", "polish-guard-co");
+        var localToday = new DateOnly(2026, 12, 2);
+
+        Guid prProposalId;
+        Guid contractProposalId;
+        Guid debtProposalId;
+
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            var tenantCtx = scope.ServiceProvider.GetRequiredService<MutableTenantContext>();
+            tenantCtx.SetContext(tenant.TenantId, tenant.OwnerUserId, WorkspaceRoles.Owner);
+            var erpDb = scope.ServiceProvider.GetRequiredService<ErpDbContext>();
+
+            var warehouse = await erpDb.Warehouses.FirstAsync();
+            var product = new Product
+            {
+                TenantId = tenant.TenantId,
+                Sku = "SKU-PG-1",
+                Name = "Sản phẩm Guard",
+                Unit = "Cái",
+                CostPrice = 10_000m,
+                SalePrice = 20_000m,
+                ReorderPoint = 20m,
+                LeadTimeDays = 5
+            };
+            erpDb.Products.Add(product);
+            erpDb.InventoryBalances.Add(new InventoryBalance
+            {
+                TenantId = tenant.TenantId,
+                WarehouseId = warehouse.Id,
+                ProductId = product.Id,
+                QtyOnHand = 5m
+            });
+
+            var customer = new Customer { TenantId = tenant.TenantId, Code = "C-PG", Name = "KH Guard", Email = "pg@kh.vn" };
+            erpDb.Customers.Add(customer);
+            erpDb.Invoices.Add(new Invoice
+            {
+                TenantId = tenant.TenantId,
+                InvoiceNo = "INV-PG-1",
+                CustomerId = customer.Id,
+                IssueDate = localToday.AddDays(-20),
+                DueDate = localToday.AddDays(-5),
+                TotalAmount = 10_000_000m,
+                PaidAmount = 0m,
+                Status = InvoiceStatuses.Unpaid
+            });
+
+            erpDb.Contracts.Add(new Contract
+            {
+                TenantId = tenant.TenantId,
+                ContractNo = "HD-PG-1",
+                Title = "Hợp đồng Guard",
+                CounterpartyType = CounterpartyTypes.Partner,
+                CounterpartyName = "Đối tác Guard",
+                CounterpartyEmail = "guard@partner.vn",
+                StartDate = localToday.AddMonths(-6),
+                EndDate = localToday.AddDays(5),
+                ContractValue = 50_000_000m,
+                Status = ContractStatuses.Active
+            });
+
+            await erpDb.SaveChangesAsync();
+        }
+
+        await RunScanAsync(app, tenant.TenantId);
+
+        using var ownerClient = app.CreateAuthorizedClient(tenant.OwnerToken);
+        using var accClient = app.CreateAuthorizedClient(tenant.AccountantToken);
+
+        var proposals = (await ownerClient.GetFromJsonAsync<List<ApprovalProposalDto>>("/api/v1/approvals", JsonWebOptions))!;
+        prProposalId = proposals.Single(p => p.ActionType == ActionTypes.CreatePurchaseRequest).Id;
+        contractProposalId = proposals.Single(p => p.ActionType == ActionTypes.SendContractRenewalEmail).Id;
+        debtProposalId = proposals.Single(p => p.ActionType == ActionTypes.SendDebtReminderEmail).Id;
+
+        // 1. Type guard: CreatePurchaseRequest must be rejected with 400 INVALID_ACTION_TYPE
+        var prPolishResp = await ownerClient.PostAsJsonAsync($"/api/v1/approvals/{prProposalId}/polish-draft", new { });
+        Assert.Equal(HttpStatusCode.BadRequest, prPolishResp.StatusCode);
+        Assert.Contains("INVALID_ACTION_TYPE", await prPolishResp.Content.ReadAsStringAsync());
+
+        // 2. Role guard: Accountant cannot polish Owner-only SendContractRenewalEmail -> 403
+        var accContractResp = await accClient.PostAsJsonAsync($"/api/v1/approvals/{contractProposalId}/polish-draft", new { });
+        Assert.Equal(HttpStatusCode.Forbidden, accContractResp.StatusCode);
+
+        // 3. LLM exception fallback: upstream LLM outage returns 200 OK with clean fallback (never 500)
+        app.LlmClient.ThrowOnNextCall = true;
+        var outageResp = await accClient.PostAsJsonAsync($"/api/v1/approvals/{debtProposalId}/polish-draft", new { });
+        Assert.Equal(HttpStatusCode.OK, outageResp.StatusCode);
+        var fallbackPolished = (await outageResp.Content.ReadFromJsonAsync<PolishDraftResponse>(JsonWebOptions))!;
+        Assert.True(fallbackPolished.UsedFallback);
+        Assert.False(string.IsNullOrWhiteSpace(fallbackPolished.Subject));
+        Assert.False(string.IsNullOrWhiteSpace(fallbackPolished.Body));
+
+        // 4. State guard: once rejected (non-PendingApproval), polish-draft returns 409 CONFLICT
+        var rejectResp = await accClient.PostAsJsonAsync($"/api/v1/approvals/{debtProposalId}/reject", new { reason = "Không cần gửi" });
+        Assert.Equal(HttpStatusCode.OK, rejectResp.StatusCode);
+
+        var postRejectPolish = await accClient.PostAsJsonAsync($"/api/v1/approvals/{debtProposalId}/polish-draft", new { });
+        Assert.Equal(HttpStatusCode.Conflict, postRejectPolish.StatusCode);
+        Assert.Contains("PROPOSAL_ALREADY_PROCESSED", await postRejectPolish.Content.ReadAsStringAsync());
+    }
+
     private static async Task<AnomalyScanRunResult> RunScanAsync(ScannerTestFactory app, Guid tenantId)
     {
         await using var scope = app.Services.CreateAsyncScope();
@@ -818,6 +939,7 @@ public sealed class AnomalyScannersTests
     private sealed class CountingLlmClient : IAgentLlmClient
     {
         public int CallCount { get; private set; }
+        public bool ThrowOnNextCall { get; set; }
 
         public async IAsyncEnumerable<AgentLlmStreamChunk> StreamTurnAsync(
             IReadOnlyList<AgentLlmMessage> messages,
@@ -826,6 +948,12 @@ public sealed class AnomalyScannersTests
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
         {
             CallCount++;
+            if (ThrowOnNextCall)
+            {
+                ThrowOnNextCall = false;
+                throw new HttpRequestException("Simulated upstream LLM outage.");
+            }
+
             yield return new AgentLlmStreamChunk(
                 TextDelta: "{\"subject\":\"[Công ty] Thư nhắc thanh toán lịch sự\",\"body\":\"Kính gửi Quý khách hàng, chúng tôi xin phép nhắc nhẹ hóa đơn quá hạn.\"}",
                 PromptTokens: 40,

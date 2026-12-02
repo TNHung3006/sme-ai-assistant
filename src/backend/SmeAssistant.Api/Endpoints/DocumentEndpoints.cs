@@ -106,6 +106,34 @@ public static class DocumentEndpoints
         group.MapDelete("/{id:guid}", async (Guid id, IDocumentService documentService, CancellationToken ct) =>
             (await documentService.SoftDeleteAsync(id, ct).ConfigureAwait(false)).ToNoContentOrProblem());
 
+        group.MapPost("/search", async (
+            RagSearchRequest request,
+            IHybridRagSearchService searchService,
+            CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Query))
+            {
+                return Results.Json(
+                    new { code = "INVALID_SEARCH_QUERY", message = "Search query is required." },
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            var hits = await searchService.SearchAsync(
+                request.Query,
+                request.TopK,
+                request.MinScore,
+                ct).ConfigureAwait(false);
+
+            return Results.Ok(hits);
+        });
+
+        group.MapGet("/{id:guid}/contract-suggestion", async (
+            Guid id,
+            IContractMetadataExtractor contractExtractor,
+            CancellationToken ct) =>
+            (await contractExtractor.ExtractSuggestionAsync(id, ct).ConfigureAwait(false)).ToOkOrProblem())
+            .RequireAuthorization(PolicyNames.FinanceAccess);
+
         return app;
     }
 

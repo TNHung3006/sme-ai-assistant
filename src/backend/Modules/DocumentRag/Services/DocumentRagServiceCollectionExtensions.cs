@@ -48,6 +48,9 @@ public static class DocumentRagServiceCollectionExtensions
         }
 
         services.AddScoped<IDocumentService, DocumentService>();
+        services.AddScoped<IHybridRagSearchService, HybridRagSearchService>();
+        services.AddScoped<ICitationRedactionService, CitationRedactionService>();
+        services.AddScoped<IContractMetadataExtractor, ContractMetadataExtractor>();
         services.AddScoped<IndexDocumentJob>();
 
         return services;

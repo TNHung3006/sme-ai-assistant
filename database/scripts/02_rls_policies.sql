@@ -289,7 +289,7 @@ LANGUAGE sql
 IMMUTABLE
 PARALLEL SAFE
 AS $$
-    SELECT unaccent('unaccent', COALESCE(p_input, ''));
+    SELECT unaccent('unaccent', replace(replace(COALESCE(p_input, ''), 'đ', 'd'), 'Đ', 'D'));
 $$;
 
 ALTER TABLE document_chunks ADD COLUMN IF NOT EXISTS search_tsv tsvector;

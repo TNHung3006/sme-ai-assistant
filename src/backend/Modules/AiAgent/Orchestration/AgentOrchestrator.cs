@@ -483,7 +483,7 @@ public sealed class AgentOrchestrator : IAgentOrchestrator
 
         var finalReplyText = finalReplyBuilder.ToString();
         var userNow = _timeProvider.GetUtcNow();
-        var assistantNow = userNow.AddTicks(1);
+        var assistantNow = userNow.AddMilliseconds(1);
 
         ChatMessage? assistantMessage = null;
         var persistenceFailed = false;

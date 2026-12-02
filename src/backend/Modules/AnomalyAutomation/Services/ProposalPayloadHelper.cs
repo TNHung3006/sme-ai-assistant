@@ -30,7 +30,7 @@ internal sealed record ApprovalAccessDecision(
 
 internal static class ProposalPayloadHelper
 {
-    public const decimal DefaultWarehousePrMaxQtyLimit = 100m;
+    public const decimal DefaultWarehousePrMaxQtyLimit = 50m;
 
     private static readonly HashSet<string> CostFieldNames = new(StringComparer.OrdinalIgnoreCase)
     {

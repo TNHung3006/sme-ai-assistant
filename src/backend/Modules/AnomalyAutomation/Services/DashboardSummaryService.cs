@@ -74,7 +74,8 @@ public sealed class DashboardSummaryService : IDashboardSummaryService
         var deadStockCutoff = localToday.AddDays(-60);
         var expiringCutoff = localToday.AddDays(30);
 
-        var canSeeSales = role is WorkspaceRoles.Owner or WorkspaceRoles.Accountant or WorkspaceRoles.SalesStaff;
+        var isSalesStaff = string.Equals(role, WorkspaceRoles.SalesStaff, StringComparison.Ordinal);
+        var canSeeSales = role is WorkspaceRoles.Owner or WorkspaceRoles.Accountant || isSalesStaff;
         var canSeeFinance = role is WorkspaceRoles.Owner or WorkspaceRoles.Accountant;
         var canSeeWarehouse = role is WorkspaceRoles.Owner or WorkspaceRoles.WarehouseManager;
 
@@ -90,17 +91,33 @@ public sealed class DashboardSummaryService : IDashboardSummaryService
         {
             if (canSeeSales)
             {
-                var orders = await _erpDb.SalesOrders
-                    .AsNoTracking()
-                    .Where(o => o.TenantId == tenantId
-                        && o.OrderDate >= revenueCutoff
-                        && (o.Status == SalesOrderStatuses.Confirmed || o.Status == SalesOrderStatuses.Completed))
-                    .Select(o => o.TotalAmount)
-                    .ToListAsync(token)
-                    .ConfigureAwait(false);
+                if (isSalesStaff && !_tenantContext.UserId.HasValue)
+                {
+                    ordersCount30d = 0;
+                    revenue30d = 0m;
+                }
+                else
+                {
+                    var salesQuery = _erpDb.SalesOrders
+                        .AsNoTracking()
+                        .Where(o => o.TenantId == tenantId
+                            && o.OrderDate >= revenueCutoff
+                            && (o.Status == SalesOrderStatuses.Confirmed || o.Status == SalesOrderStatuses.Completed));
 
-                ordersCount30d = orders.Count;
-                revenue30d = orders.Sum();
+                    if (isSalesStaff)
+                    {
+                        var repId = _tenantContext.UserId!.Value;
+                        salesQuery = salesQuery.Where(o => o.SalesRepId == repId);
+                    }
+
+                    var orders = await salesQuery
+                        .Select(o => o.TotalAmount)
+                        .ToListAsync(token)
+                        .ConfigureAwait(false);
+
+                    ordersCount30d = orders.Count;
+                    revenue30d = orders.Sum();
+                }
             }
 
             if (canSeeFinance)

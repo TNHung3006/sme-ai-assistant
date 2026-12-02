@@ -653,6 +653,73 @@ public sealed class OrderAndInventoryTransactionTests
     }
 
     [Fact]
+    public async Task PurchaseRequest_HttpCannotInjectAutoApprove_AndWarehouseManagerEscalatesAboveLimit()
+    {
+        await using var app = new TransactionTestFactory();
+        await app.InitializeAsync();
+        var tenant = await app.BootstrapTenantWithAllRolesAsync("PR Limit Alpha", "pr-limit-alpha");
+
+        using var ownerClient = app.CreateAuthorizedClient(tenant.OwnerToken);
+        using var warehouseClient = app.CreateAuthorizedClient(tenant.WarehouseToken);
+
+        var (warehouse, product, _) = await SeedCatalogAsync(
+            ownerClient, warehouseClient, sku: "PRL-SKU-1", costPrice: 50_000m, salePrice: 90_000m, initialQty: 10m);
+
+        var supplierResp = await warehouseClient.PostAsJsonAsync("/api/v1/erp/suppliers", new
+        {
+            code = "NCC-PRL-01",
+            name = "NCC PRL",
+            paymentTermsDays = 30
+        });
+        supplierResp.EnsureSuccessStatusCode();
+        var supplier = (await supplierResp.Content.ReadFromJsonAsync<SupplierDto>())!;
+
+        // 1. WarehouseManager attempts to inject autoApprove=true and source=AiProposal over HTTP -> ignored; created as Draft + Manual
+        var injectResp = await warehouseClient.PostAsJsonAsync("/api/v1/erp/purchase-requests", new
+        {
+            requestNo = "PR-INJECT-01",
+            warehouseId = warehouse.Id,
+            supplierId = supplier.Id,
+            source = PurchaseRequestSources.AiProposal,
+            autoApprove = true,
+            reason = "Attempted self-approval bypass",
+            items = new[] { new { productId = product.Id, qtyRequested = 80m } }
+        });
+        Assert.Equal(HttpStatusCode.Created, injectResp.StatusCode);
+        var injectedPr = (await injectResp.Content.ReadFromJsonAsync<PurchaseRequestOperationalDto>(JsonWebOptions))!;
+        Assert.Equal(PurchaseRequestStatuses.Draft, injectedPr.Status);
+        Assert.Equal(PurchaseRequestSources.Manual, injectedPr.Source);
+
+        // 2. WarehouseManager cannot approve PR exceeding tenant warehouse_pr_max_qty_limit (50) -> 403 APPROVAL_ESCALATED_TO_OWNER
+        var whEscalateResp = await warehouseClient.PostAsync($"/api/v1/erp/purchase-requests/{injectedPr.Id}/approve", null);
+        Assert.Equal(HttpStatusCode.Forbidden, whEscalateResp.StatusCode);
+        var escalateBody = await whEscalateResp.Content.ReadAsStringAsync();
+        Assert.Contains("APPROVAL_ESCALATED_TO_OWNER", escalateBody, StringComparison.Ordinal);
+
+        // 3. Owner CAN approve the escalated PR
+        var ownerApproveResp = await ownerClient.PostAsync($"/api/v1/erp/purchase-requests/{injectedPr.Id}/approve", null);
+        Assert.Equal(HttpStatusCode.OK, ownerApproveResp.StatusCode);
+        var approvedPr = (await ownerApproveResp.Content.ReadFromJsonAsync<PurchaseRequestFinancialDto>(JsonWebOptions))!;
+        Assert.Equal(PurchaseRequestStatuses.Approved, approvedPr.Status);
+
+        // 4. WarehouseManager CAN approve a PR within warehouse_pr_max_qty_limit (40 <= 50)
+        var smallPrResp = await warehouseClient.PostAsJsonAsync("/api/v1/erp/purchase-requests", new
+        {
+            requestNo = "PR-SMALL-01",
+            warehouseId = warehouse.Id,
+            supplierId = supplier.Id,
+            items = new[] { new { productId = product.Id, qtyRequested = 40m } }
+        });
+        Assert.Equal(HttpStatusCode.Created, smallPrResp.StatusCode);
+        var smallPr = (await smallPrResp.Content.ReadFromJsonAsync<PurchaseRequestOperationalDto>(JsonWebOptions))!;
+
+        var whApproveSmallResp = await warehouseClient.PostAsync($"/api/v1/erp/purchase-requests/{smallPr.Id}/approve", null);
+        Assert.Equal(HttpStatusCode.OK, whApproveSmallResp.StatusCode);
+        var approvedSmall = (await whApproveSmallResp.Content.ReadFromJsonAsync<PurchaseRequestOperationalDto>(JsonWebOptions))!;
+        Assert.Equal(PurchaseRequestStatuses.Approved, approvedSmall.Status);
+    }
+
+    [Fact]
     public void RlsPoliciesScript_EnablesAndForcesRlsOnAllErpTransactionTables()
     {
         var scriptPath = Path.Combine(GetRepoRoot(), "database", "scripts", "02_rls_policies.sql");

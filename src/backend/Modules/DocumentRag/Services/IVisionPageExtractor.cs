@@ -7,6 +7,7 @@ namespace SmeAssistant.Modules.DocumentRag.Services;
 
 public interface IVisionPageExtractor
 {
+    bool IsConfigured => true;
     Task<string> ExtractPageTextAsync(byte[] pdfBytes, int pageNumber, Guid tenantId, CancellationToken ct = default);
 }
 
@@ -21,6 +22,10 @@ public sealed class VisionModelPageExtractor : IVisionPageExtractor
         _configuration = configuration;
     }
 
+    public bool IsConfigured =>
+        !string.IsNullOrWhiteSpace(_configuration["Ai:VisionEndpoint"]) &&
+        !string.IsNullOrWhiteSpace(_configuration["Ai:VisionApiKey"]);
+
     public async Task<string> ExtractPageTextAsync(byte[] pdfBytes, int pageNumber, Guid tenantId, CancellationToken ct = default)
     {
         var endpoint = _configuration["Ai:VisionEndpoint"];
@@ -29,7 +34,7 @@ public sealed class VisionModelPageExtractor : IVisionPageExtractor
 
         if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(apiKey))
         {
-            return $"[OCR Page {pageNumber}: Vision LLM endpoint not configured]";
+            return string.Empty;
         }
 
         var client = _httpClientFactory.CreateClient("DocumentRagAi");

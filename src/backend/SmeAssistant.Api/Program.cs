@@ -6,6 +6,7 @@ using Hangfire.PostgreSql;
 using Hangfire.Server;
 using Hangfire.States;
 using Hangfire.Storage;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -40,6 +41,12 @@ builder.Services.AddAiAgentModule(builder.Configuration);
 builder.Services.AddAnomalyAutomationModule(builder.Configuration);
 builder.Services.AddAppRateLimiting(builder.Configuration);
 builder.Services.AddSignalR();
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 
 static (bool UseInMemory, bool UseSqlite, string? ConnectionString) ResolveDatabaseMode(
     IConfiguration configuration,
@@ -126,6 +133,7 @@ if (isBootstrapCli || autoCreateSchema)
     }
 }
 
+app.UseForwardedHeaders();
 app.UseAuthentication();
 app.UseMiddleware<TenantContextMiddleware>();
 app.UseAuthorization();

@@ -889,6 +889,69 @@ public sealed class AuthAndTenantIsolationTests
     }
 
     [Fact]
+    public async Task Logout_RevokesRefreshTokenFamily_AndClearsCookie_SoSubsequentRefreshReturns401()
+    {
+        await using var app = new IdentityTestFactory();
+        await app.InitializeAsync();
+
+        var admin = await app.SeedUserAsync("admin-logout@sme.local", "AdminPass123!", "Admin", SystemRoles.PlatformAdmin);
+        var adminToken = await app.LoginAndGetTokenAsync(admin.Email, "AdminPass123!");
+        var tenant = await app.ProvisionTenantViaApiAsync(adminToken, "Logout Corp", "logout-corp", "owner-logout@sme.vn");
+
+        using var anonClient = app.CreateClient();
+        var acceptResp = await anonClient.PostAsJsonAsync("/api/v1/auth/accept-invitation", new
+        {
+            token = tenant.OwnerInvitation.InviteToken,
+            password = "OwnerPass123!",
+            fullName = "Logout Owner"
+        });
+        acceptResp.EnsureSuccessStatusCode();
+
+        var refreshCookie = ExtractCookieValue(acceptResp, "sme_refresh_token");
+        Assert.False(string.IsNullOrWhiteSpace(refreshCookie));
+
+        // Call POST /api/v1/auth/logout with the refresh cookie
+        using var logoutReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/logout");
+        logoutReq.Headers.Add("Cookie", $"sme_refresh_token={refreshCookie}");
+        var logoutResp = await anonClient.SendAsync(logoutReq);
+        Assert.Equal(HttpStatusCode.NoContent, logoutResp.StatusCode);
+
+        // Set-Cookie must clear sme_refresh_token
+        Assert.True(logoutResp.Headers.TryGetValues("Set-Cookie", out var logoutSetCookies));
+        Assert.Contains(logoutSetCookies, c => c.StartsWith("sme_refresh_token=;", StringComparison.OrdinalIgnoreCase)
+            || c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase));
+
+        // Subsequent POST /api/v1/auth/refresh with old cookie MUST fail with 401
+        using var refreshReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/refresh");
+        refreshReq.Headers.Add("Cookie", $"sme_refresh_token={refreshCookie}");
+        var refreshResp = await anonClient.SendAsync(refreshReq);
+        Assert.Equal(HttpStatusCode.Unauthorized, refreshResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task ForwardedHeaders_AppliesXForwardedProto_SoRefreshCookieMarksSecureBehindHttpsProxy()
+    {
+        await using var app = new IdentityTestFactory();
+        await app.InitializeAsync();
+
+        var admin = await app.SeedUserAsync("admin-fwd@sme.local", "AdminPass123!", "Admin", SystemRoles.PlatformAdmin);
+        using var client = app.CreateClient();
+
+        using var loginReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/login")
+        {
+            Content = JsonContent.Create(new { email = admin.Email, password = "AdminPass123!" })
+        };
+        loginReq.Headers.Add("X-Forwarded-Proto", "https");
+        loginReq.Headers.Add("X-Forwarded-For", "203.0.113.42");
+
+        var loginResp = await client.SendAsync(loginReq);
+        Assert.Equal(HttpStatusCode.OK, loginResp.StatusCode);
+        Assert.True(loginResp.Headers.TryGetValues("Set-Cookie", out var setCookies));
+        var refreshHeader = Assert.Single(setCookies, h => h.StartsWith("sme_refresh_token=", StringComparison.Ordinal));
+        Assert.Contains("secure", refreshHeader, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     [Trait("Category", "PostgresDocker")]
     public async Task ForceRls_PreventsCrossTenantReadEvenWithoutWhereClause()
     {

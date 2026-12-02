@@ -19,7 +19,7 @@ export function OrdersPage() {
   const isWarehouse = role === 'WarehouseManager';
   const canSeeMoney = !isWarehouse;
   const canSeeCost = role === 'Owner' || role === 'Accountant';
-  const canCreateOrCancel = hasRole('Owner', 'Accountant', 'SalesStaff');
+  const canCreateOrCancel = hasRole('Owner', 'SalesStaff');
   const canComplete = hasRole('Owner', 'WarehouseManager', 'SalesStaff');
   const canImportOrders = hasRole('Owner', 'Accountant');
 

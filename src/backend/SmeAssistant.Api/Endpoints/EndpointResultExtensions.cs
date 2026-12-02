@@ -16,10 +16,7 @@ internal static class EndpointResultExtensions
         {
             if (deleteCookieOnFailure)
             {
-                httpContext.Response.Cookies.Delete(RefreshTokenCookieName, new CookieOptions
-                {
-                    Path = "/api/v1/auth"
-                });
+                httpContext.Response.DeleteRefreshCookie(httpContext.Request);
             }
 
             return result.ToHttpProblem();
@@ -101,6 +98,17 @@ internal static class EndpointResultExtensions
             SameSite = SameSiteMode.Lax,
             Path = "/api/v1/auth",
             Expires = expiresAt
+        });
+    }
+
+    public static void DeleteRefreshCookie(this HttpResponse response, HttpRequest request)
+    {
+        response.Cookies.Delete(RefreshTokenCookieName, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = request.IsHttps,
+            SameSite = SameSiteMode.Lax,
+            Path = "/api/v1/auth"
         });
     }
 }

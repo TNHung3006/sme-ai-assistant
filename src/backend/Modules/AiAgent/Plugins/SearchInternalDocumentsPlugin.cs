@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.SemanticKernel;
 using SmeAssistant.Modules.DocumentRag.Contracts;
 using SmeAssistant.Modules.DocumentRag.Services;
@@ -14,6 +15,10 @@ public sealed class SearchInternalDocumentsPlugin
 {
     public const string NoInfoFoundMessage =
         "Không tìm thấy thông tin phù hợp trong tài liệu nội bộ mà bạn có quyền truy cập";
+
+    private static readonly Regex DelimiterTagRegex = new(
+        @"</?\s*internal_document_context\b[^>]*>",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private readonly IHybridRagSearchService _ragSearchService;
     private readonly AgentTurnCollector? _collector;
@@ -67,19 +72,27 @@ public sealed class SearchInternalDocumentsPlugin
         for (var i = 0; i < hits.Count; i++)
         {
             var hit = hits[i];
-            var section = string.IsNullOrWhiteSpace(hit.SectionTitle) ? "N/A" : hit.SectionTitle;
+            var section = string.IsNullOrWhiteSpace(hit.SectionTitle) ? "N/A" : SanitizeDelimiterTags(hit.SectionTitle);
+            var fileName = SanitizeDelimiterTags(hit.FileName);
+            var title = SanitizeDelimiterTags(hit.Title);
+            var excerpt = SanitizeDelimiterTags(hit.Excerpt);
             sb.AppendLine($"--- Đoạn trích #{i + 1} ---");
             sb.AppendLine($"DocumentId: {hit.DocumentId}");
-            sb.AppendLine($"FileName: {hit.FileName}");
-            sb.AppendLine($"Title: {hit.Title}");
+            sb.AppendLine($"FileName: {fileName}");
+            sb.AppendLine($"Title: {title}");
             sb.AppendLine($"PageNumber: {hit.PageNumber}");
             sb.AppendLine($"Section: {section}");
-            sb.AppendLine($"Content: {hit.Excerpt}");
+            sb.AppendLine($"Content: {excerpt}");
         }
         sb.Append("</internal_document_context>");
 
         return sb.ToString();
     }
+
+    private static string SanitizeDelimiterTags(string? value)
+        => string.IsNullOrEmpty(value)
+            ? string.Empty
+            : DelimiterTagRegex.Replace(value, "[redacted-context-tag]");
 
     private static string WrapEmptyDirective()
         => $"""

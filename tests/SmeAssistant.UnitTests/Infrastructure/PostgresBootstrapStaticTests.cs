@@ -62,4 +62,26 @@ public sealed class PostgresBootstrapStaticTests
         Assert.Matches(new Regex($@"GRANT\s+{roRole}\s+TO\s+ai_connector\s*;", RegexOptions.IgnoreCase), sql);
         Assert.Matches(new Regex($@"REVOKE\s+ALL\s+ON\s+ALL\s+TABLES\s+IN\s+SCHEMA\s+public\s+FROM[^\n;]*{roRole}", RegexOptions.IgnoreCase), sql);
     }
+
+    [Fact]
+    public void InitPasswordScript_UsesPsqlVariablesInsteadOfShellStringInterpolation()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "src", "backend", "SmeAssistant.sln")))
+        {
+            dir = dir.Parent;
+        }
+
+        Assert.NotNull(dir);
+        var scriptPath = Path.Combine(dir!.FullName, "infra", "postgres-init", "02_set_role_passwords.sh");
+        Assert.True(File.Exists(scriptPath), $"Missing script at {scriptPath}");
+
+        var script = File.ReadAllText(scriptPath);
+        Assert.Contains("-v app_rw_pass=", script, StringComparison.Ordinal);
+        Assert.Contains("-v ai_conn_pass=", script, StringComparison.Ordinal);
+        Assert.Contains(":'app_rw_pass'", script, StringComparison.Ordinal);
+        Assert.Contains(":'ai_conn_pass'", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("'${APP_RW_PASS}'", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("'${AI_CONN_PASS}'", script, StringComparison.Ordinal);
+    }
 }

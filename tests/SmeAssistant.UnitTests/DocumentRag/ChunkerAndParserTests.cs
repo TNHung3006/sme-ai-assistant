@@ -215,6 +215,39 @@ public sealed class ChunkerAndParserTests
         Assert.True(usage.CompletionTokens > 0);
     }
 
+    [Fact]
+    public async Task VisionModelPageExtractor_WhenUnconfigured_ReportsNotConfiguredAndReturnsEmpty()
+    {
+        var handler = new StubVisionHttpMessageHandler("{}");
+        var emptyConfig = new ConfigurationBuilder().Build();
+        var extractor = new VisionModelPageExtractor(new StubHttpClientFactory(handler), emptyConfig);
+
+        Assert.False(extractor.IsConfigured);
+        var text = await extractor.ExtractPageTextAsync("%PDF-1.4\nSCAN"u8.ToArray(), 1, Guid.NewGuid(), CancellationToken.None);
+        Assert.Equal(string.Empty, text);
+        Assert.Null(handler.CapturedBody);
+    }
+
+    [Fact]
+    public async Task CompositeParser_WhenVisionUnconfigured_DoesNotRecordQuotaOrIndexPlaceholderText()
+    {
+        using var pdfStream = BuildTwoPagePdfStream(
+            page1Text: "Day la trang hop dong co du noi dung van ban tren bon muoi ky tu khong tinh khoang trang.",
+            page2Text: "Scan");
+
+        var quotaSpy = new AlwaysAllowedQuotaService();
+        var unconfiguredExtractor = new VisionModelPageExtractor(
+            new StubHttpClientFactory(new StubVisionHttpMessageHandler("{}")),
+            new ConfigurationBuilder().Build());
+        var parser = CreateParser(unconfiguredExtractor, quotaSpy);
+
+        var parsed = await parser.ParseAsync(pdfStream, DocumentUploadLimits.PdfMimeType, forceVisionOcr: true, CancellationToken.None);
+
+        Assert.Empty(quotaSpy.RecordedUsages);
+        Assert.DoesNotContain(parsed.Sections, s => s.Content.Contains("Vision LLM endpoint not configured", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(parsed.Sections, s => s.UsedVisionOcr);
+    }
+
     private static CompositeDocumentParser CreateParser(IVisionPageExtractor visionExtractor, IQuotaService quotaService)
     {
         var tenantContext = new MutableTenantContext();

@@ -1,5 +1,6 @@
 using SmeAssistant.Modules.ErpCore.Authorization;
 using SmeAssistant.Modules.ErpCore.Contracts;
+using SmeAssistant.Modules.ErpCore.Domain;
 using SmeAssistant.Modules.ErpCore.Services;
 using SmeAssistant.Modules.IdentityTenancy.Authorization;
 
@@ -76,9 +77,20 @@ public static class ErpTransactionEndpoints
             (await procurement.GetPurchaseRequestAsync(id, ct).ConfigureAwait(false)).ToOkOrProblem())
             .RequireAuthorization(ErpPolicyNames.ProcurementRead);
 
-        group.MapPost("/", async (CreatePurchaseRequestCommand request, IProcurementService procurement, CancellationToken ct) =>
-            (await procurement.CreatePurchaseRequestAsync(request, ct).ConfigureAwait(false))
-                .ToCreatedOrProblem(dto => $"/api/v1/erp/purchase-requests/{dto.Id}"))
+        group.MapPost("/", async (CreatePurchaseRequestHttpRequest request, IProcurementService procurement, CancellationToken ct) =>
+        {
+            var command = new CreatePurchaseRequestCommand(
+                request.WarehouseId,
+                request.SupplierId,
+                request.Items,
+                RequestNo: request.RequestNo,
+                Source: PurchaseRequestSources.Manual,
+                Reason: request.Reason,
+                AutoApprove: false);
+
+            return (await procurement.CreatePurchaseRequestAsync(command, ct).ConfigureAwait(false))
+                .ToCreatedOrProblem(dto => $"/api/v1/erp/purchase-requests/{dto.Id}");
+        })
             .RequireAuthorization(PolicyNames.WarehouseAccess);
 
         group.MapPost("/{id:guid}/approve", async (Guid id, IProcurementService procurement, CancellationToken ct) =>

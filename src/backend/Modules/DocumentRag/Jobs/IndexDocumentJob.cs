@@ -16,6 +16,8 @@ public sealed class IndexDocumentJob
 {
     private const string CorruptOrEncryptedVietnameseError =
         "Tài liệu bị mã hóa/đặt mật khẩu hoặc bị hỏng định dạng, không thể đọc nội dung.";
+    private const string TransientFailureVietnameseError =
+        "Lỗi tạm thời khi xử lý tài liệu; vui lòng tải lại hoặc thử lại sau.";
 
     private readonly DocumentRagDbContext _db;
     private readonly ITenantContext _tenantContext;
@@ -148,77 +150,100 @@ public sealed class IndexDocumentJob
                 ct).ConfigureAwait(false);
             return;
         }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            await MarkStatusAsync(
+                tenantId,
+                documentId,
+                DocumentStatuses.Failed,
+                TransientFailureVietnameseError,
+                ct).ConfigureAwait(false);
+            return;
+        }
 
         var finishNow = _timeProvider.GetUtcNow();
 
-        await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
+        try
         {
-            var doc = await _db.Documents
-                .FirstOrDefaultAsync(d => d.Id == documentId && d.TenantId == tenantId && d.DeletedAt == null, token)
-                .ConfigureAwait(false);
-
-            if (doc is null)
+            await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
             {
-                return false;
-            }
+                var doc = await _db.Documents
+                    .FirstOrDefaultAsync(d => d.Id == documentId && d.TenantId == tenantId && d.DeletedAt == null, token)
+                    .ConfigureAwait(false);
 
-            var existingChunks = await _db.DocumentChunks
-                .Where(c => c.TenantId == tenantId && c.DocumentId == doc.Id)
-                .ToListAsync(token)
-                .ConfigureAwait(false);
-
-            if (existingChunks.Count > 0)
-            {
-                _db.DocumentChunks.RemoveRange(existingChunks);
-            }
-
-            foreach (var (chunk, vector) in embeddedChunks)
-            {
-                _db.DocumentChunks.Add(new DocumentChunk
+                if (doc is null)
                 {
-                    TenantId = tenantId,
-                    DocumentId = doc.Id,
-                    ChunkIndex = chunk.ChunkIndex,
-                    PageNumber = chunk.PageNumber,
-                    SectionTitle = chunk.SectionTitle?.Length > 500 ? chunk.SectionTitle[..500] : chunk.SectionTitle,
-                    Content = chunk.Content,
-                    TokenCount = chunk.TokenCount,
-                    AccessLevel = doc.AccessLevel,
-                    Embedding = new Vector(vector),
-                    CreatedAt = finishNow,
-                    UpdatedAt = finishNow
-                });
-            }
+                    return false;
+                }
 
-            // Atomically flip previous versions in the same version_group_id to is_latest = false
-            // ONLY when the new version reaches Ready.
-            var previousLatestDocs = await _db.Documents
-                .Where(d => d.TenantId == tenantId &&
-                            d.VersionGroupId == doc.VersionGroupId &&
-                            d.Id != doc.Id &&
-                            d.IsLatest)
-                .ToListAsync(token)
-                .ConfigureAwait(false);
+                var existingChunks = await _db.DocumentChunks
+                    .Where(c => c.TenantId == tenantId && c.DocumentId == doc.Id)
+                    .ToListAsync(token)
+                    .ConfigureAwait(false);
 
-            foreach (var prev in previousLatestDocs)
-            {
-                prev.IsLatest = false;
-                prev.UpdatedAt = finishNow;
-                prev.Version++;
-            }
+                if (existingChunks.Count > 0)
+                {
+                    _db.DocumentChunks.RemoveRange(existingChunks);
+                }
 
-            doc.IsLatest = true;
-            doc.Status = DocumentStatuses.Ready;
-            doc.PageCount = parsed.PageCount;
-            doc.ChunkCount = embeddedChunks.Count;
-            doc.IndexedAt = finishNow;
-            doc.ErrorMessage = null;
-            doc.UpdatedAt = finishNow;
-            doc.Version++;
+                foreach (var (chunk, vector) in embeddedChunks)
+                {
+                    _db.DocumentChunks.Add(new DocumentChunk
+                    {
+                        TenantId = tenantId,
+                        DocumentId = doc.Id,
+                        ChunkIndex = chunk.ChunkIndex,
+                        PageNumber = chunk.PageNumber,
+                        SectionTitle = chunk.SectionTitle?.Length > 500 ? chunk.SectionTitle[..500] : chunk.SectionTitle,
+                        Content = chunk.Content,
+                        TokenCount = chunk.TokenCount,
+                        AccessLevel = doc.AccessLevel,
+                        Embedding = new Vector(vector),
+                        CreatedAt = finishNow,
+                        UpdatedAt = finishNow
+                    });
+                }
 
-            await _db.SaveChangesAsync(token).ConfigureAwait(false);
-            return true;
-        }, ct).ConfigureAwait(false);
+                // Atomically flip previous versions in the same version_group_id to is_latest = false
+                // ONLY when the new version reaches Ready.
+                var previousLatestDocs = await _db.Documents
+                    .Where(d => d.TenantId == tenantId &&
+                                d.VersionGroupId == doc.VersionGroupId &&
+                                d.Id != doc.Id &&
+                                d.IsLatest)
+                    .ToListAsync(token)
+                    .ConfigureAwait(false);
+
+                foreach (var prev in previousLatestDocs)
+                {
+                    prev.IsLatest = false;
+                    prev.UpdatedAt = finishNow;
+                    prev.Version++;
+                }
+
+                doc.IsLatest = true;
+                doc.Status = DocumentStatuses.Ready;
+                doc.PageCount = parsed.PageCount;
+                doc.ChunkCount = embeddedChunks.Count;
+                doc.IndexedAt = finishNow;
+                doc.ErrorMessage = null;
+                doc.UpdatedAt = finishNow;
+                doc.Version++;
+
+                await _db.SaveChangesAsync(token).ConfigureAwait(false);
+                return true;
+            }, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            await MarkStatusAsync(
+                tenantId,
+                documentId,
+                DocumentStatuses.Failed,
+                TransientFailureVietnameseError,
+                ct).ConfigureAwait(false);
+            return;
+        }
 
         await _auditWriter.WriteAsync(new AuditEntry(
             tenantId,

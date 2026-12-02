@@ -30,7 +30,7 @@ interface AuthContextValue extends AuthState {
   login: (payload: LoginRequest) => Promise<AuthResponse>;
   acceptInvitation: (payload: AcceptInvitationRequest) => Promise<AuthResponse>;
   switchTenant: (tenantId: string) => Promise<AuthResponse>;
-  logout: () => void;
+  logout: () => Promise<void>;
   hasRole: (...roles: WorkspaceRole[]) => boolean;
   canImport: () => boolean;
   allowedImportEntityTypes: () => ImportEntityType[];
@@ -115,8 +115,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [applySession, queryClient],
   );
 
-  const logout = useCallback(() => {
-    clearSession();
+  const logout = useCallback(async () => {
+    try {
+      await fetch('/api/v1/auth/logout', {
+        method: 'POST',
+        credentials: 'include',
+      });
+    } catch {
+      // Clear local session state even if network revocation fails.
+    } finally {
+      clearSession();
+    }
   }, [clearSession]);
 
   const role = authData?.role ?? null;

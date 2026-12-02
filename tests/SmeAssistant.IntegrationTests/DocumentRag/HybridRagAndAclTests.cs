@@ -320,12 +320,14 @@ public sealed class HybridRagAndAclTests
             var cTightened = accountantCitations[1];
             Assert.True(cTightened.IsRedacted);
             Assert.Equal(expectedRedactedMessage, cTightened.Excerpt);
+            Assert.Null(cTightened.SectionTitle);
             Assert.Null(cTightened.DownloadUrl);
             Assert.Equal("[Đã ẩn]", cTightened.FileName);
 
             var cDeleted = accountantCitations[2];
             Assert.True(cDeleted.IsRedacted);
             Assert.Equal(expectedRedactedMessage, cDeleted.Excerpt);
+            Assert.Null(cDeleted.SectionTitle);
             Assert.Null(cDeleted.DownloadUrl);
             Assert.Equal("[Đã ẩn]", cDeleted.FileName);
 

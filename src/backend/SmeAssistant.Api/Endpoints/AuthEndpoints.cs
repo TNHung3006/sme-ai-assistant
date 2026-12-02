@@ -40,6 +40,17 @@ public static class AuthEndpoints
         }).AllowAnonymous()
           .RequireRateLimiting(RateLimitingPolicies.AuthLimit);
 
+        group.MapPost("/logout", async (
+            IAuthService authService,
+            HttpContext httpContext,
+            CancellationToken ct) =>
+        {
+            httpContext.Request.Cookies.TryGetValue(EndpointResultExtensions.RefreshTokenCookieName, out var refreshToken);
+            await authService.LogoutAsync(refreshToken, ct).ConfigureAwait(false);
+            httpContext.Response.DeleteRefreshCookie(httpContext.Request);
+            return Results.NoContent();
+        }).AllowAnonymous();
+
         group.MapPost("/switch-tenant", async (
             SwitchTenantRequest request,
             ITenantContext tenantContext,

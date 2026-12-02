@@ -667,14 +667,14 @@ public sealed class ApprovalQueueAndIdempotencyTests
     }
 
     [Fact]
-    public async Task RetryFailedProposal_AndDefaultWarehouseLimit100_AndTenantIsolation_WorkEndToEnd()
+    public async Task RetryFailedProposal_AndDefaultWarehouseLimit50_AndTenantIsolation_WorkEndToEnd()
     {
         await using var app = new AnomalyTestFactory();
         await app.InitializeAsync();
         var tenantA = await app.BootstrapTenantWithAllRolesAsync("Retry Alpha", "retry-alpha");
         var tenantB = await app.BootstrapTenantWithAllRolesAsync("Retry Beta", "retry-beta");
 
-        // Clear warehouse_pr_max_qty_limit in Tenant A SettingsJson to verify default = 100
+        // Clear warehouse_pr_max_qty_limit in Tenant A SettingsJson to verify default = 50
         using (var scope = app.Services.CreateScope())
         {
             var idDb = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
@@ -687,22 +687,22 @@ public sealed class ApprovalQueueAndIdempotencyTests
         using var whAClient = app.CreateAuthorizedClient(tenantA.WarehouseToken);
         using var ownerBClient = app.CreateAuthorizedClient(tenantB.OwnerToken);
 
-        var (wh, prod, sup, _) = await SeedErpEntitiesAsync(ownerAClient, whAClient, "DEF-100", 50_000m, 80_000m, 10m);
+        var (wh, prod, sup, _) = await SeedErpEntitiesAsync(ownerAClient, whAClient, "DEF-50", 50_000m, 80_000m, 10m);
 
-        var pr80Id = await CreateProposalViaServiceAsync(
-            app, tenantA.TenantId, ActionTypes.CreatePurchaseRequest, "PR 80", "Within default 100",
-            JsonSerializer.Serialize(new { warehouseId = wh.Id, supplierId = sup.Id, items = new[] { new { productId = prod.Id, qtyRequested = 80m } } }));
-        var pr101Id = await CreateProposalViaServiceAsync(
-            app, tenantA.TenantId, ActionTypes.CreatePurchaseRequest, "PR 101", "Exceeds default 100",
-            JsonSerializer.Serialize(new { warehouseId = wh.Id, supplierId = sup.Id, items = new[] { new { productId = prod.Id, qtyRequested = 101m } } }));
+        var pr45Id = await CreateProposalViaServiceAsync(
+            app, tenantA.TenantId, ActionTypes.CreatePurchaseRequest, "PR 45", "Within default 50",
+            JsonSerializer.Serialize(new { warehouseId = wh.Id, supplierId = sup.Id, items = new[] { new { productId = prod.Id, qtyRequested = 45m } } }));
+        var pr51Id = await CreateProposalViaServiceAsync(
+            app, tenantA.TenantId, ActionTypes.CreatePurchaseRequest, "PR 51", "Exceeds default 50",
+            JsonSerializer.Serialize(new { warehouseId = wh.Id, supplierId = sup.Id, items = new[] { new { productId = prod.Id, qtyRequested = 51m } } }));
 
-        Assert.Equal(HttpStatusCode.OK, (await whAClient.PostAsync($"/api/v1/approvals/{pr80Id}/approve", null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await whAClient.PostAsync($"/api/v1/approvals/{pr101Id}/approve", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await whAClient.PostAsync($"/api/v1/approvals/{pr45Id}/approve", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await whAClient.PostAsync($"/api/v1/approvals/{pr51Id}/approve", null)).StatusCode);
 
         // Tenant B cannot view, approve, reject, or retry Tenant A's proposals (404 NotFound)
-        Assert.Equal(HttpStatusCode.NotFound, (await ownerBClient.GetAsync($"/api/v1/approvals/{pr101Id}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await ownerBClient.PostAsync($"/api/v1/approvals/{pr101Id}/approve", null)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await ownerBClient.PostAsJsonAsync($"/api/v1/approvals/{pr101Id}/reject", new { reason = "cross-tenant" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await ownerBClient.GetAsync($"/api/v1/approvals/{pr51Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await ownerBClient.PostAsync($"/api/v1/approvals/{pr51Id}/approve", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await ownerBClient.PostAsJsonAsync($"/api/v1/approvals/{pr51Id}/reject", new { reason = "cross-tenant" })).StatusCode);
 
         // Fail-closed Global Query Filter check with empty ITenantContext
         using (var scope = app.Services.CreateScope())

@@ -192,6 +192,16 @@ public sealed record CreatePurchaseRequestItemCommand(
     decimal QtyRequested,
     decimal? UnitCost = null);
 
+/// <summary>
+/// Public HTTP request DTO for creating a purchase request (always Manual + Draft).
+/// </summary>
+public sealed record CreatePurchaseRequestHttpRequest(
+    Guid? WarehouseId,
+    Guid? SupplierId,
+    IReadOnlyList<CreatePurchaseRequestItemCommand> Items,
+    string? RequestNo = null,
+    string? Reason = null);
+
 public sealed record CreatePurchaseRequestCommand(
     Guid? WarehouseId,
     Guid? SupplierId,

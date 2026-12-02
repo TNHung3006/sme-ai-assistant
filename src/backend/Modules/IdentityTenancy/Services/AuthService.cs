@@ -11,6 +11,7 @@ public interface IAuthService
 {
     Task<Result<AuthSessionResult>> LoginAsync(LoginRequest request, CancellationToken ct = default);
     Task<Result<AuthSessionResult>> RefreshAsync(string refreshToken, CancellationToken ct = default);
+    Task<Result> LogoutAsync(string? refreshToken, CancellationToken ct = default);
     Task<Result<AuthSessionResult>> SwitchTenantAsync(Guid userId, Guid targetTenantId, CancellationToken ct = default);
     Task<Result<AuthSessionResult>> AcceptInvitationAsync(AcceptInvitationRequest request, CancellationToken ct = default);
     Task<Result<CurrentUserResponse>> GetCurrentSessionAsync(Guid userId, Guid? tenantId, CancellationToken ct = default);
@@ -173,6 +174,40 @@ public sealed class AuthService : IAuthService
             workspaces);
 
         return Result<AuthSessionResult>.Success(new AuthSessionResult(response, rawReplacementToken, replacementEntity.ExpiresAt));
+    }
+
+    public async Task<Result> LogoutAsync(string? refreshToken, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(refreshToken))
+        {
+            return Result.Success();
+        }
+
+        var tokenHash = TokenCryptoHelper.Sha256Hex(refreshToken);
+        var existing = await _db.RefreshTokens
+            .AsNoTracking()
+            .FirstOrDefaultAsync(t => t.TokenHash == tokenHash, ct)
+            .ConfigureAwait(false);
+
+        if (existing is null)
+        {
+            return Result.Success();
+        }
+
+        var now = _timeProvider.GetUtcNow();
+        await RevokeTokenFamilyAsync(existing.FamilyId, now, ct).ConfigureAwait(false);
+
+        await WriteAuditAsync(
+                existing.TenantId,
+                existing.UserId,
+                existing.TenantId.HasValue ? "Human" : "PlatformAdmin",
+                "Auth.Logout",
+                "User",
+                existing.UserId.ToString("D"),
+                ct)
+            .ConfigureAwait(false);
+
+        return Result.Success();
     }
 
     public async Task<Result<AuthSessionResult>> SwitchTenantAsync(Guid userId, Guid targetTenantId, CancellationToken ct = default)

@@ -82,6 +82,7 @@ public sealed class CitationRedactionService : ICitationRedactionService
         => citation with
         {
             FileName = RedactedFileName,
+            SectionTitle = null,
             Excerpt = RedactedExcerptMessage,
             DownloadUrl = null,
             IsRedacted = true

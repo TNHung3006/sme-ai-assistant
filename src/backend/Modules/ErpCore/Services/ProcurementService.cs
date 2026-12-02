@@ -1,7 +1,10 @@
+using System.Globalization;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using SmeAssistant.Modules.ErpCore.Contracts;
 using SmeAssistant.Modules.ErpCore.Domain;
 using SmeAssistant.Modules.ErpCore.Persistence;
+using SmeAssistant.Modules.IdentityTenancy.Persistence;
 using SmeAssistant.SharedKernel.Common;
 using SmeAssistant.SharedKernel.Contracts;
 using SmeAssistant.SharedKernel.Tenancy;
@@ -24,18 +27,23 @@ public interface IProcurementService
 
 public sealed class ProcurementService : IProcurementService
 {
+    private const decimal DefaultWarehousePrMaxQtyLimit = 50m;
+
     private readonly ErpDbContext _db;
+    private readonly IdentityDbContext _identityDb;
     private readonly ITenantContext _tenantContext;
     private readonly TimeProvider _timeProvider;
     private readonly IAuditWriter _auditWriter;
 
     public ProcurementService(
         ErpDbContext db,
+        IdentityDbContext identityDb,
         ITenantContext tenantContext,
         TimeProvider timeProvider,
         IAuditWriter auditWriter)
     {
         _db = db;
+        _identityDb = identityDb;
         _tenantContext = tenantContext;
         _timeProvider = timeProvider;
         _auditWriter = auditWriter;
@@ -647,6 +655,20 @@ public sealed class ProcurementService : IProcurementService
             return Result<IPurchaseRequestDto>.Failure("FORBIDDEN_ROLE", "Only Owner or WarehouseManager can update purchase request status.");
         }
 
+        decimal? warehousePrMaxQtyLimit = null;
+        if (string.Equals(targetStatus, PurchaseRequestStatuses.Approved, StringComparison.Ordinal) &&
+            string.Equals(role, WorkspaceRoles.WarehouseManager, StringComparison.Ordinal))
+        {
+            var settingsJson = await _identityDb.Tenants
+                .AsNoTracking()
+                .Where(t => t.Id == tenantId)
+                .Select(t => t.SettingsJson)
+                .FirstOrDefaultAsync(ct)
+                .ConfigureAwait(false);
+
+            warehousePrMaxQtyLimit = ParseWarehousePrMaxQtyLimit(settingsJson);
+        }
+
         var now = _timeProvider.GetUtcNow();
 
         var updated = await ErpServiceHelpers.ExecuteWithConcurrencyRetryAsync(_db, tenantId, async token =>
@@ -669,6 +691,13 @@ public sealed class ProcurementService : IProcurementService
                 return Result<PurchaseRequest>.Failure(
                     "INVALID_PR_STATUS",
                     $"Cannot transition purchase request from '{pr.Status}' to '{targetStatus}'.");
+            }
+
+            if (warehousePrMaxQtyLimit.HasValue && pr.TotalQty > warehousePrMaxQtyLimit.Value)
+            {
+                return Result<PurchaseRequest>.Failure(
+                    "APPROVAL_ESCALATED_TO_OWNER",
+                    $"Requested total quantity ({pr.TotalQty}) exceeds warehouse limit ({warehousePrMaxQtyLimit.Value}) and is escalated to Owner.");
             }
 
             pr.Status = targetStatus;
@@ -709,6 +738,48 @@ public sealed class ProcurementService : IProcurementService
 
     private static bool CanWriteProcurement(string role)
         => ErpServiceHelpers.IsAnyRole(role, WorkspaceRoles.Owner, WorkspaceRoles.WarehouseManager);
+
+    private static decimal ParseWarehousePrMaxQtyLimit(string? settingsJson)
+    {
+        if (string.IsNullOrWhiteSpace(settingsJson))
+        {
+            return DefaultWarehousePrMaxQtyLimit;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(settingsJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in doc.RootElement.EnumerateObject())
+                {
+                    if (!string.Equals(prop.Name, "warehouse_pr_max_qty_limit", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(prop.Name, "warehousePrMaxQtyLimit", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetDecimal(out var numVal) && numVal > 0m)
+                    {
+                        return numVal;
+                    }
+
+                    if (prop.Value.ValueKind == JsonValueKind.String &&
+                        decimal.TryParse(prop.Value.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var strVal) &&
+                        strVal > 0m)
+                    {
+                        return strVal;
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Fall back to default limit on malformed tenant settings JSON.
+        }
+
+        return DefaultWarehousePrMaxQtyLimit;
+    }
 
     private static IPurchaseRequestDto MapPurchaseRequestForRole(PurchaseRequest pr, string role)
     {

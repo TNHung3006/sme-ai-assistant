@@ -159,7 +159,7 @@ public sealed class CompositeDocumentParser : IDocumentParser
                 var nonWhitespaceCount = extracted.Count(c => !char.IsWhiteSpace(c));
                 var usedVision = false;
 
-                if (forceVisionOcr || nonWhitespaceCount < LowTextDensityThreshold)
+                if ((forceVisionOcr || nonWhitespaceCount < LowTextDensityThreshold) && _visionExtractor.IsConfigured)
                 {
                     var tenantId = _tenantContext.TenantId;
                     if (tenantId.HasValue)
@@ -175,25 +175,23 @@ public sealed class CompositeDocumentParser : IDocumentParser
                         .ExtractPageTextAsync(pdfBytes, page.Number, tenantId ?? Guid.Empty, ct)
                         .ConfigureAwait(false);
 
-                    if (tenantId.HasValue)
-                    {
-                        var promptTokens = Math.Max(256, pdfBytes.Length / 1024);
-                        var completionTokens = string.IsNullOrWhiteSpace(visionText)
-                            ? 0
-                            : Math.Max(1, visionText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length);
-                        await _quotaService.RecordUsageAsync(new AiUsageRecord(
-                            tenantId.Value,
-                            _tenantContext.UserId,
-                            OperationType: "DocumentVisionOcr",
-                            ModelName: "vision-ocr",
-                            PromptTokens: promptTokens,
-                            CompletionTokens: completionTokens,
-                            EmbeddingTokens: 0,
-                            EstimatedCostUsd: 0m), ct).ConfigureAwait(false);
-                    }
-
                     if (!string.IsNullOrWhiteSpace(visionText))
                     {
+                        if (tenantId.HasValue)
+                        {
+                            var promptTokens = Math.Max(256, pdfBytes.Length / 1024);
+                            var completionTokens = Math.Max(1, visionText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length);
+                            await _quotaService.RecordUsageAsync(new AiUsageRecord(
+                                tenantId.Value,
+                                _tenantContext.UserId,
+                                OperationType: "DocumentVisionOcr",
+                                ModelName: "vision-ocr",
+                                PromptTokens: promptTokens,
+                                CompletionTokens: completionTokens,
+                                EmbeddingTokens: 0,
+                                EstimatedCostUsd: 0m), ct).ConfigureAwait(false);
+                        }
+
                         extracted = visionText.Trim();
                         usedVision = true;
                     }

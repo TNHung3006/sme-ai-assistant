@@ -29,6 +29,7 @@ using SmeAssistant.Modules.IdentityTenancy.Contracts;
 using SmeAssistant.Modules.IdentityTenancy.Domain;
 using SmeAssistant.Modules.IdentityTenancy.Persistence;
 using SmeAssistant.SharedKernel.Contracts;
+using SmeAssistant.SharedKernel.Tenancy;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Fonts.Standard14Fonts;
 using UglyToad.PdfPig.Writer;
@@ -419,6 +420,8 @@ public sealed class DocumentIngestionTests
         {
             services.RemoveAll<IQuotaService>();
             services.AddScoped<IQuotaService>(_ => recordingQuota);
+            services.RemoveAll<IVisionPageExtractor>();
+            services.AddScoped<IVisionPageExtractor>(_ => new ConfiguredStubVisionPageExtractor("Noi dung hoa don scan sau khi OCR trang 1."));
         });
         await app.InitializeAsync();
         var tenant = await app.BootstrapTenantWithAllRolesAsync("Quota Record Alpha", "quota-record-alpha");
@@ -445,6 +448,93 @@ public sealed class DocumentIngestionTests
             r.TenantId == tenant.TenantId &&
             r.OperationType == "DocumentEmbedding" &&
             r.EmbeddingTokens > 0);
+    }
+
+    [Fact]
+    public async Task IndexDocument_WhenVisionUnconfigured_DoesNotRecordPhantomVisionUsageOrPlaceholderContent()
+    {
+        var recordingQuota = new RecordingQuotaService();
+        await using var app = new DocumentRagTestFactory(services =>
+        {
+            services.RemoveAll<IQuotaService>();
+            services.AddScoped<IQuotaService>(_ => recordingQuota);
+        });
+        await app.InitializeAsync();
+        var tenant = await app.BootstrapTenantWithAllRolesAsync("No Vision Alpha", "no-vision-alpha");
+
+        using var ownerClient = app.CreateAuthorizedClient(tenant.OwnerToken);
+
+        var lowTextPdfBytes = BuildPdfBytes("Scan");
+        var doc = await UploadAndReadAsync(
+            ownerClient,
+            "scanned-no-vision.pdf",
+            lowTextPdfBytes,
+            "Scanned Without Vision",
+            DocumentTypes.Invoice,
+            DocumentAccessLevels.Finance);
+
+        await RunIndexJobAsync(app, tenant.TenantId, doc.Id);
+
+        Assert.DoesNotContain(recordingQuota.Records, r => r.OperationType == "DocumentVisionOcr");
+
+        using var scope = app.Services.CreateScope();
+        var tenantCtx = (MutableTenantContext)scope.ServiceProvider.GetRequiredService<ITenantContext>();
+        tenantCtx.SetContext(tenant.TenantId, null, WorkspaceRoles.Owner);
+        var ragDb = scope.ServiceProvider.GetRequiredService<DocumentRagDbContext>();
+        var chunks = await ragDb.DocumentChunks.AsNoTracking().Where(c => c.DocumentId == doc.Id).ToListAsync();
+        Assert.DoesNotContain(chunks, c => c.Content.Contains("Vision LLM endpoint not configured", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task IndexDocument_WhenTransientExceptionOccurs_MarksFailedInsteadOfStuckIndexing()
+    {
+        await using var app = new DocumentRagTestFactory(services =>
+        {
+            services.RemoveAll<IEmbeddingProvider>();
+            services.AddScoped<IEmbeddingProvider>(_ => new ThrowingEmbeddingProvider());
+        });
+        await app.InitializeAsync();
+        var tenant = await app.BootstrapTenantWithAllRolesAsync("Transient Fail Alpha", "transient-fail-alpha");
+
+        using var ownerClient = app.CreateAuthorizedClient(tenant.OwnerToken);
+
+        var validPdfBytes = BuildPdfBytes("Hop dong cung cap dich vu voi day du noi dung van ban hop le de trich xuat.");
+        var doc = await UploadAndReadAsync(
+            ownerClient,
+            "transient-fail.pdf",
+            validPdfBytes,
+            "Transient Fail Doc",
+            DocumentTypes.Contract,
+            DocumentAccessLevels.PublicInternal);
+
+        // Must NOT leave status stuck in Indexing or crash the job
+        await RunIndexJobAsync(app, tenant.TenantId, doc.Id);
+
+        var updated = (await ownerClient.GetFromJsonAsync<DocumentDto>($"/api/v1/documents/{doc.Id}", JsonWebOptions))!;
+        Assert.Equal(DocumentStatuses.Failed, updated.Status);
+        Assert.False(string.IsNullOrWhiteSpace(updated.ErrorMessage));
+        Assert.Contains("Lỗi tạm thời", updated.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    private sealed class ConfiguredStubVisionPageExtractor : IVisionPageExtractor
+    {
+        private readonly string _text;
+
+        public ConfiguredStubVisionPageExtractor(string text)
+        {
+            _text = text;
+        }
+
+        public bool IsConfigured => true;
+
+        public Task<string> ExtractPageTextAsync(byte[] pdfBytes, int pageNumber, Guid tenantId, CancellationToken ct = default)
+            => Task.FromResult(_text);
+    }
+
+    private sealed class ThrowingEmbeddingProvider : IEmbeddingProvider
+    {
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct = default)
+            => throw new HttpRequestException("Simulated transient 503 embedding outage.");
     }
 
     private static async Task<DocumentDto> UploadAndReadAsync(

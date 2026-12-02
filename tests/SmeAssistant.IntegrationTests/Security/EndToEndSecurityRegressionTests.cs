@@ -563,6 +563,51 @@ public sealed class EndToEndSecurityRegressionTests
             t.Contains(SearchInternalDocumentsPlugin.NoInfoFoundMessage, StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task DashboardSummary_ForSalesStaff_OnlyIncludesOwnOrdersAndNeverLeaksOtherRepsRevenue()
+    {
+        await using var app = new SecurityRegressionFactory();
+        await app.InitializeAsync();
+
+        var tenant = await app.BootstrapTenantWithAllRolesAsync("Dashboard Sales Isolation", "dash-sales-iso");
+        using var ownerClient = app.CreateAuthorizedClient(tenant.OwnerToken);
+        using var whClient = app.CreateAuthorizedClient(tenant.WarehouseToken);
+        using var sales1Client = app.CreateAuthorizedClient(tenant.Sales1Token);
+        using var sales2Client = app.CreateAuthorizedClient(tenant.Sales2Token);
+
+        // Sales1 creates & confirms 1 order worth 4 * 250_000 = 1_000_000 VND
+        var erp = await SeedTenantErpAsync(ownerClient, whClient, sales1Client, "DS1", 150_000m, 250_000m, initialStock: 50m, orderQty: 4m);
+
+        // Sales2 creates & confirms 1 order worth 10 * 250_000 = 2_500_000 VND
+        var order2Resp = await sales2Client.PostAsJsonAsync("/api/v1/erp/orders", new
+        {
+            orderNo = "SO-DS2-01",
+            customerId = erp.CustomerId,
+            warehouseId = erp.WarehouseId,
+            orderDate = DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd"),
+            items = new[] { new { productId = erp.ProductId, qty = 10m, unitPrice = 250_000m } }
+        });
+        order2Resp.EnsureSuccessStatusCode();
+        var order2 = (await order2Resp.Content.ReadFromJsonAsync<OrderSalesRepDto>(JsonWebOptions))!;
+        var confirm2Resp = await sales2Client.PostAsync($"/api/v1/erp/orders/{order2.Id}/confirm", null);
+        confirm2Resp.EnsureSuccessStatusCode();
+
+        // Owner sees company-wide 30d metrics: 2 orders, 3_500_000 VND
+        var ownerSummary = (await ownerClient.GetFromJsonAsync<DashboardSummaryDto>("/api/v1/dashboard/summary", JsonWebOptions))!;
+        Assert.Equal(2, ownerSummary.OrdersCount30d);
+        Assert.Equal(3_500_000m, ownerSummary.Revenue30d);
+
+        // Sales1 ONLY sees their own 1 order (1_000_000 VND)
+        var sales1Summary = (await sales1Client.GetFromJsonAsync<DashboardSummaryDto>("/api/v1/dashboard/summary", JsonWebOptions))!;
+        Assert.Equal(1, sales1Summary.OrdersCount30d);
+        Assert.Equal(1_000_000m, sales1Summary.Revenue30d);
+
+        // Sales2 ONLY sees their own 1 order (2_500_000 VND)
+        var sales2Summary = (await sales2Client.GetFromJsonAsync<DashboardSummaryDto>("/api/v1/dashboard/summary", JsonWebOptions))!;
+        Assert.Equal(1, sales2Summary.OrdersCount30d);
+        Assert.Equal(2_500_000m, sales2Summary.Revenue30d);
+    }
+
     private sealed class SecurityRegressionAgentLlmClient : IAgentLlmClient
     {
         public List<string> CapturedToolOutputs { get; } = [];

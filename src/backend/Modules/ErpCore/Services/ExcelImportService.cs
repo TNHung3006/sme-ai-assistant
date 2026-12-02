@@ -735,6 +735,7 @@ public sealed class ExcelImportService : IExcelImportService
             .ToListAsync(ct)
             .ConfigureAwait(false);
         var productsBySku = products.ToDictionary(p => p.Sku.ToLowerInvariant(), p => p);
+        var seenKeys = new HashSet<(Guid WarehouseId, Guid ProductId)>();
 
         foreach (var row in parsed.Rows)
         {
@@ -787,6 +788,15 @@ public sealed class ExcelImportService : IExcelImportService
                         unitCost = ErpServiceHelpers.RoundMoney(parsedCost);
                     }
                 }
+            }
+
+            if (rowErrors.Count == 0 && !seenKeys.Add((warehouse!.Id, product!.Id)))
+            {
+                rowErrors.Add(new(
+                    row.RowNumber,
+                    "sku",
+                    "DUPLICATE_INVENTORY_KEY",
+                    $"Duplicate inventory row for warehouse '{warehouse.Code}' and SKU '{product.Sku}'."));
             }
 
             if (rowErrors.Count > 0)

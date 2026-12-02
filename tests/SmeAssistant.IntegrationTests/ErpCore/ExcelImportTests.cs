@@ -6,7 +6,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using ClosedXML.Excel;
 using Hangfire;
-using Hangfire.InMemory;
+using Hangfire.Common;
+using Hangfire.States;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
@@ -344,6 +345,58 @@ public sealed class ExcelImportTests
     }
 
     [Fact]
+    public async Task ImportInventory_DuplicateWarehouseSkuRows_ReportsErrorInPreviewAndCompletesBatchWithoutCrashing()
+    {
+        await using var app = new ImportTestFactory();
+        await app.InitializeAsync();
+        var tenant = await app.BootstrapTenantWithAllRolesAsync("Dup Inv Co", "dup-inv-co");
+
+        using var ownerClient = app.CreateAuthorizedClient(tenant.OwnerToken);
+        using var whClient = app.CreateAuthorizedClient(tenant.WarehouseToken);
+
+        var (mainWh, product, _) = await SeedCatalogAsync(ownerClient, whClient, "SKU-DUP-INV", 20_000m, 40_000m, 0m);
+
+        var dupInvCsv = string.Join("\n",
+            "warehouse_code,sku,qty_on_hand",
+            $"{mainWh.Code},{product.Sku},15",
+            $"{mainWh.Code},{product.Sku},99",
+            $",{product.Sku},77");
+
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(dupInvCsv));
+        var previewResp = await PostImportPreviewAsync(whClient, ImportEntityTypes.Inventory, "dup_inv.csv", stream);
+        Assert.Equal(HttpStatusCode.OK, previewResp.StatusCode);
+
+        var preview = (await previewResp.Content.ReadFromJsonAsync<ImportPreviewDto>(JsonWebOptions))!;
+        Assert.Equal(ImportJobStatuses.Previewed, preview.Status);
+        Assert.Equal(3, preview.TotalRows);
+        Assert.Equal(1, preview.ValidRows);
+        Assert.Equal(2, preview.InvalidRows);
+        Assert.Contains(preview.Errors, e => e.RowNumber == 3 && e.Code == "DUPLICATE_INVENTORY_KEY");
+        Assert.Contains(preview.Errors, e => e.RowNumber == 4 && e.Code == "DUPLICATE_INVENTORY_KEY");
+
+        var confirmResp = await whClient.PostAsJsonAsync($"/api/v1/erp/imports/{preview.JobId}/confirm", new { });
+        Assert.Equal(HttpStatusCode.OK, confirmResp.StatusCode);
+
+        using (var scope = app.Services.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ExecuteImportJob>()
+                .ExecuteBatchAsync(tenant.TenantId, preview.JobId);
+        }
+
+        var job = (await whClient.GetFromJsonAsync<ImportJobDto>($"/api/v1/erp/imports/{preview.JobId}", JsonWebOptions))!;
+        Assert.Equal(ImportJobStatuses.Completed, job.Status);
+        Assert.Equal(1, job.InsertedRows);
+        Assert.Equal(0, job.UpdatedRows);
+        Assert.Equal(2, job.FailedRows);
+        Assert.Contains(job.Errors, e => e.RowNumber == 3 && e.Code == "DUPLICATE_INVENTORY_KEY");
+        Assert.Contains(job.Errors, e => e.RowNumber == 4 && e.Code == "DUPLICATE_INVENTORY_KEY");
+
+        var balances = (await whClient.GetFromJsonAsync<List<InventoryBalanceDto>>("/api/v1/erp/inventory", JsonWebOptions))!;
+        var balance = Assert.Single(balances, b => b.ProductSku == product.Sku);
+        Assert.Equal(15m, balance.QtyOnHand);
+    }
+
+    [Fact]
     public async Task ImportInvoices_ConfirmBatch_UpsertsIdempotently_AndGlobalQueryFilterIsolatesImportJobs()
     {
         await using var app = new ImportTestFactory();
@@ -538,7 +591,6 @@ public sealed class ExcelImportTests
         private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"sme_imp_test_{Guid.NewGuid():N}.db");
         private readonly string _storagePath = Path.Combine(Path.GetTempPath(), $"sme_imp_files_{Guid.NewGuid():N}");
         private readonly string _connectionString;
-        private readonly InMemoryStorage _localHangfireStorage = new();
         private string? _adminToken;
 
         public ImportTestFactory()
@@ -686,14 +738,13 @@ public sealed class ExcelImportTests
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<IBackgroundJobClient>();
-                services.AddSingleton<IBackgroundJobClient>(_ => new BackgroundJobClient(_localHangfireStorage));
+                services.AddSingleton<IBackgroundJobClient, TestNoOpBackgroundJobClient>();
             });
         }
 
         public override async ValueTask DisposeAsync()
         {
             await base.DisposeAsync();
-            _localHangfireStorage.Dispose();
             SqliteConnection.ClearAllPools();
             foreach (var suffix in new[] { string.Empty, "-wal", "-shm" })
             {
@@ -709,5 +760,12 @@ public sealed class ExcelImportTests
                 Directory.Delete(_storagePath, recursive: true);
             }
         }
+    }
+
+    private sealed class TestNoOpBackgroundJobClient : IBackgroundJobClient
+    {
+        public string Create(Job job, IState state) => Guid.NewGuid().ToString("N");
+
+        public bool ChangeState(string jobId, IState state, string expectedState) => true;
     }
 }

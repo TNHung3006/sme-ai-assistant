@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -31,6 +31,11 @@ import { SqlVerificationPanel } from './SqlVerificationPanel';
 
 interface StreamingTurnState {
   sessionId: string;
+  userMessage: ChatMessageDto;
+  assistantMessage: ChatMessageDto;
+}
+
+interface CompletedLocalTurn {
   userMessage: ChatMessageDto;
   assistantMessage: ChatMessageDto;
 }
@@ -97,13 +102,71 @@ export function CopilotPage() {
   const [drawerCitation, setDrawerCitation] = useState<CitationDto | null>(null);
 
   const [streamingTurn, setStreamingTurn] = useState<StreamingTurnState | null>(null);
-  const [completedLocalMessages, setCompletedLocalMessages] = useState<
-    Record<string, ChatMessageDto[]>
+  const [completedLocalTurns, setCompletedLocalTurns] = useState<
+    Record<string, CompletedLocalTurn[]>
   >({});
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const streamingTurnRef = useRef<StreamingTurnState | null>(null);
+  const streamRunIdRef = useRef(0);
+  const prevTenantIdRef = useRef<string | null>(tenantId);
+
   const { isStreaming, statusText, error: streamError, startStream, stopStream, resetError } =
     useCopilotStream();
+
+  const updateStreamingTurn = useCallback(
+    (
+      updater:
+        | StreamingTurnState
+        | null
+        | ((prev: StreamingTurnState | null) => StreamingTurnState | null),
+    ) => {
+      const next =
+        typeof updater === 'function' ? updater(streamingTurnRef.current) : updater;
+      streamingTurnRef.current = next;
+      setStreamingTurn(next);
+    },
+    [],
+  );
+
+  const finalizeOrClearStreamingTurn = useCallback(() => {
+    const current = streamingTurnRef.current;
+    if (
+      current &&
+      (current.assistantMessage.content ||
+        current.assistantMessage.citations.length > 0 ||
+        current.assistantMessage.tableAndSql ||
+        current.assistantMessage.chartSpec ||
+        current.assistantMessage.proposal)
+    ) {
+      setCompletedLocalTurns((prev) => ({
+        ...prev,
+        [current.sessionId]: [
+          ...(prev[current.sessionId] ?? []),
+          { userMessage: current.userMessage, assistantMessage: current.assistantMessage },
+        ],
+      }));
+    }
+    streamingTurnRef.current = null;
+    setStreamingTurn(null);
+  }, []);
+
+  useEffect(() => {
+    if (prevTenantIdRef.current === tenantId) {
+      return;
+    }
+    prevTenantIdRef.current = tenantId;
+    streamRunIdRef.current += 1;
+    stopStream();
+    streamingTurnRef.current = null;
+    setStreamingTurn(null);
+    setActiveSessionId(null);
+    setInspectedMessageId(null);
+    setCompletedLocalTurns({});
+    setDrawerCitation(null);
+    setLocalError(null);
+    resetError();
+  }, [tenantId, stopStream, resetError]);
 
   const sessionsQuery = useQuery({
     queryKey: ['copilot-sessions', tenantId],
@@ -114,10 +177,19 @@ export function CopilotPage() {
   const sessions = sessionsQuery.data ?? [];
 
   useEffect(() => {
-    if (!activeSessionId && sessions.length > 0) {
+    if (sessionsQuery.isLoading || !sessionsQuery.isSuccess) {
+      return;
+    }
+    if (sessions.length === 0) {
+      if (activeSessionId !== null) {
+        setActiveSessionId(null);
+      }
+      return;
+    }
+    if (!activeSessionId || !sessions.some((s) => s.id === activeSessionId)) {
       setActiveSessionId(sessions[0].id);
     }
-  }, [activeSessionId, sessions]);
+  }, [activeSessionId, sessions, sessionsQuery.isLoading, sessionsQuery.isSuccess]);
 
   const messagesQuery = useQuery({
     queryKey: ['copilot-messages', activeSessionId],
@@ -133,16 +205,16 @@ export function CopilotPage() {
 
     const serverMsgs = messagesQuery.data ?? [];
     const serverIds = new Set(serverMsgs.map((m) => m.id));
-    const localExtras = (completedLocalMessages[activeSessionId] ?? []).filter(
-      (m) => !serverIds.has(m.id),
-    );
+    const localExtras = (completedLocalTurns[activeSessionId] ?? [])
+      .filter((turn) => !serverIds.has(turn.assistantMessage.id))
+      .flatMap((turn) => [turn.userMessage, turn.assistantMessage]);
 
     const combined = [...serverMsgs, ...localExtras];
     if (streamingTurn && streamingTurn.sessionId === activeSessionId) {
       combined.push(streamingTurn.userMessage, streamingTurn.assistantMessage);
     }
     return combined;
-  }, [activeSessionId, messagesQuery.data, completedLocalMessages, streamingTurn]);
+  }, [activeSessionId, messagesQuery.data, completedLocalTurns, streamingTurn]);
 
   const inspectedMessage = useMemo(() => {
     const assistantMessages = displayedMessages.filter((m) => m.role === 'assistant');
@@ -188,13 +260,21 @@ export function CopilotPage() {
   };
 
   const handleSelectSession = (sessionId: string) => {
-    if (isStreaming) {
+    if (isStreaming || streamingTurnRef.current) {
+      streamRunIdRef.current += 1;
       stopStream();
+      finalizeOrClearStreamingTurn();
     }
     setLocalError(null);
     resetError();
     setActiveSessionId(sessionId);
     setInspectedMessageId(null);
+  };
+
+  const handleStopStream = () => {
+    streamRunIdRef.current += 1;
+    stopStream();
+    finalizeOrClearStreamingTurn();
   };
 
   const handleSendMessage = async (e?: React.FormEvent) => {
@@ -226,6 +306,7 @@ export function CopilotPage() {
       }
     }
 
+    const runId = ++streamRunIdRef.current;
     const nowIso = new Date().toISOString();
     const tempUserId = `temp-user-${Date.now()}`;
     const tempAssistantId = `temp-assistant-${Date.now()}`;
@@ -264,14 +345,15 @@ export function CopilotPage() {
 
     setPromptInput('');
     setInspectedMessageId(tempAssistantId);
-    setStreamingTurn({
+    updateStreamingTurn({
       sessionId: targetSessionId,
       userMessage: initialUserMsg,
       assistantMessage: initialAssistantMsg,
     });
 
     const syncStreamingAssistant = () => {
-      setStreamingTurn((prev) => {
+      if (streamRunIdRef.current !== runId) return;
+      updateStreamingTurn((prev) => {
         if (!prev || prev.sessionId !== targetSessionId) return prev;
         return {
           ...prev,
@@ -291,26 +373,32 @@ export function CopilotPage() {
       { sessionId: targetSessionId, message: trimmed },
       {
         onToken: ({ text }) => {
+          if (streamRunIdRef.current !== runId) return;
           accumulatedContent += text;
           syncStreamingAssistant();
         },
         onCitations: ({ citations }) => {
+          if (streamRunIdRef.current !== runId) return;
           accumulatedCitations = citations;
           syncStreamingAssistant();
         },
         onTableAndSql: (payload) => {
+          if (streamRunIdRef.current !== runId) return;
           accumulatedSql = payload;
           syncStreamingAssistant();
         },
         onChart: (payload) => {
+          if (streamRunIdRef.current !== runId) return;
           accumulatedChart = payload;
           syncStreamingAssistant();
         },
         onProposal: (payload) => {
+          if (streamRunIdRef.current !== runId) return;
           accumulatedProposal = payload;
           syncStreamingAssistant();
         },
         onDone: ({ messageId }) => {
+          if (streamRunIdRef.current !== runId) return;
           const finalizedAssistant: ChatMessageDto = {
             ...initialAssistantMsg,
             id: messageId || tempAssistantId,
@@ -321,37 +409,46 @@ export function CopilotPage() {
             proposal: accumulatedProposal,
           };
 
-          setCompletedLocalMessages((prev) => ({
+          setCompletedLocalTurns((prev) => ({
             ...prev,
             [targetSessionId!]: [
               ...(prev[targetSessionId!] ?? []),
-              initialUserMsg,
-              finalizedAssistant,
+              { userMessage: initialUserMsg, assistantMessage: finalizedAssistant },
             ],
           }));
-          setStreamingTurn(null);
+          updateStreamingTurn(null);
           setInspectedMessageId(finalizedAssistant.id);
           void queryClient.invalidateQueries({ queryKey: ['copilot-sessions', tenantId] });
+          void queryClient.invalidateQueries({ queryKey: ['copilot-messages', targetSessionId] });
         },
         onError: () => {
-          if (accumulatedContent || accumulatedSql || accumulatedChart || accumulatedCitations.length > 0) {
-            setCompletedLocalMessages((prev) => ({
+          if (streamRunIdRef.current !== runId) return;
+          if (
+            accumulatedContent ||
+            accumulatedSql ||
+            accumulatedChart ||
+            accumulatedProposal ||
+            accumulatedCitations.length > 0
+          ) {
+            setCompletedLocalTurns((prev) => ({
               ...prev,
               [targetSessionId!]: [
                 ...(prev[targetSessionId!] ?? []),
-                initialUserMsg,
                 {
-                  ...initialAssistantMsg,
-                  content: accumulatedContent,
-                  citations: accumulatedCitations,
-                  tableAndSql: accumulatedSql,
-                  chartSpec: accumulatedChart,
-                  proposal: accumulatedProposal,
+                  userMessage: initialUserMsg,
+                  assistantMessage: {
+                    ...initialAssistantMsg,
+                    content: accumulatedContent,
+                    citations: accumulatedCitations,
+                    tableAndSql: accumulatedSql,
+                    chartSpec: accumulatedChart,
+                    proposal: accumulatedProposal,
+                  },
                 },
               ],
             }));
           }
-          setStreamingTurn(null);
+          updateStreamingTurn(null);
         },
       },
     );
@@ -570,7 +667,7 @@ export function CopilotPage() {
             {isStreaming ? (
               <button
                 type="button"
-                onClick={stopStream}
+                onClick={handleStopStream}
                 className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-slate-800 px-4 text-sm font-semibold text-white hover:bg-slate-900"
               >
                 <Square className="h-3.5 w-3.5 fill-current" />

@@ -538,5 +538,253 @@ describe('Phase 3 Copilot UI — useCopilotStream, DynamicChartCard & CopilotPag
         ),
       ).toBe(true);
     });
+
+    it('reconciles local optimistic turn without duplicating user prompt when messagesQuery refetches after onDone', async () => {
+      const user = userEvent.setup();
+
+      const session: ChatSessionDto = {
+        id: 'session-sync',
+        title: 'Kiểm tra đồng bộ lịch sử',
+        lastMessageAt: '2026-12-02T10:00:00Z',
+        createdAt: '2026-12-02T09:00:00Z',
+      };
+
+      let messageFetchCount = 0;
+
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = init?.method ?? 'GET';
+
+        if (url === '/api/v1/copilot/sessions' && method === 'GET') {
+          return makeJsonResponse([session]);
+        }
+        if (url === '/api/v1/copilot/sessions/session-sync/messages' && method === 'GET') {
+          messageFetchCount += 1;
+          if (messageFetchCount === 1) {
+            return makeJsonResponse([]);
+          }
+          return makeJsonResponse([
+            {
+              id: 'msg-user-persisted',
+              sessionId: 'session-sync',
+              role: 'user',
+              content: 'Doanh thu hôm nay bao nhiêu?',
+              citations: [],
+              tableAndSql: null,
+              chartSpec: null,
+              proposal: null,
+              toolCallsCount: 0,
+              createdAt: '2026-12-02T10:01:00Z',
+            },
+            {
+              id: 'msg-assistant-persisted',
+              sessionId: 'session-sync',
+              role: 'assistant',
+              content: 'Doanh thu hôm nay đạt 50 triệu đồng.',
+              citations: [],
+              tableAndSql: null,
+              chartSpec: null,
+              proposal: null,
+              toolCallsCount: 1,
+              createdAt: '2026-12-02T10:01:01Z',
+            },
+          ] satisfies ChatMessageDto[]);
+        }
+        if (url === '/api/v1/copilot/sessions/session-sync/messages/stream' && method === 'POST') {
+          return makeChunkedSseResponse([
+            `event: token\ndata: ${JSON.stringify({ text: 'Doanh thu hôm nay đạt 50 triệu đồng.' })}\n\n`,
+            `event: done\ndata: ${JSON.stringify({ sessionId: 'session-sync', messageId: 'msg-assistant-persisted' })}\n\n`,
+          ]);
+        }
+        return makeJsonResponse({}, 404);
+      });
+
+      renderCopilot();
+
+      expect(
+        await screen.findByRole('heading', { name: 'Kiểm tra đồng bộ lịch sử' }),
+      ).toBeInTheDocument();
+
+      const promptInput = screen.getByPlaceholderText(/Đặt câu hỏi cho Trợ lý AI/i);
+      await user.type(promptInput, 'Doanh thu hôm nay bao nhiêu?');
+      await user.click(screen.getByRole('button', { name: /Gửi/i }));
+
+      expect(await screen.findByText('Doanh thu hôm nay đạt 50 triệu đồng.')).toBeInTheDocument();
+
+      // Wait for messagesQuery refetch triggered by onDone
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+
+      expect(messageFetchCount).toBeGreaterThanOrEqual(2);
+      expect(screen.getAllByText('Doanh thu hôm nay bao nhiêu?')).toHaveLength(1);
+      expect(screen.getAllByText('Doanh thu hôm nay đạt 50 triệu đồng.')).toHaveLength(1);
+    });
+
+    it('clears streamingTurn and streaming indicator cleanly when clicking "Dừng" or switching sessions mid-stream', async () => {
+      const user = userEvent.setup();
+
+      const sessions: ChatSessionDto[] = [
+        {
+          id: 'sess-a',
+          title: 'Phiên A',
+          lastMessageAt: '2026-12-02T10:00:00Z',
+          createdAt: '2026-12-02T09:00:00Z',
+        },
+        {
+          id: 'sess-b',
+          title: 'Phiên B',
+          lastMessageAt: '2026-12-02T09:30:00Z',
+          createdAt: '2026-12-02T09:00:00Z',
+        },
+      ];
+
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = init?.method ?? 'GET';
+
+        if (url === '/api/v1/copilot/sessions' && method === 'GET') {
+          return makeJsonResponse(sessions);
+        }
+        if (url === '/api/v1/copilot/sessions/sess-a/messages' && method === 'GET') {
+          return makeJsonResponse([]);
+        }
+        if (url === '/api/v1/copilot/sessions/sess-b/messages' && method === 'GET') {
+          return makeJsonResponse([]);
+        }
+        if (url === '/api/v1/copilot/sessions/sess-a/messages/stream' && method === 'POST') {
+          const encoder = new TextEncoder();
+          const signal = init?.signal;
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(
+                encoder.encode(
+                  `event: status\ndata: ${JSON.stringify({ message: 'Đang phân tích yêu cầu...' })}\n\n`,
+                ),
+              );
+              signal?.addEventListener('abort', () => {
+                controller.error(new DOMException('The operation was aborted.', 'AbortError'));
+              });
+            },
+          });
+          return new Response(stream, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+          });
+        }
+        return makeJsonResponse({}, 404);
+      });
+
+      renderCopilot();
+
+      expect(await screen.findByRole('heading', { name: 'Phiên A' })).toBeInTheDocument();
+
+      const promptInput = screen.getByPlaceholderText(/Đặt câu hỏi cho Trợ lý AI/i);
+      await user.type(promptInput, 'Câu hỏi đang chạy');
+      await user.click(screen.getByRole('button', { name: /Gửi/i }));
+
+      expect(await screen.findByRole('status')).toHaveTextContent('Đang phân tích yêu cầu...');
+      expect(screen.getByText('Đang tổng hợp phản hồi...')).toBeInTheDocument();
+
+      // Click "Dừng" mid-stream
+      await user.click(screen.getByRole('button', { name: /Dừng/i }));
+
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Dừng/i })).not.toBeInTheDocument();
+      expect(screen.queryByText('Đang tổng hợp phản hồi...')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Gửi/i })).toBeInTheDocument();
+
+      // Now stream again and switch session mid-stream -> verify stale streamingTurn does not persist
+      await user.type(promptInput, 'Câu hỏi chuyển phiên');
+      await user.click(screen.getByRole('button', { name: /Gửi/i }));
+      expect(await screen.findByRole('status')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /Phiên B/i }));
+      expect(await screen.findByRole('heading', { name: 'Phiên B' })).toBeInTheDocument();
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /Phiên A/i }));
+      expect(await screen.findByRole('heading', { name: 'Phiên A' })).toBeInTheDocument();
+      expect(screen.queryByText('Đang tổng hợp phản hồi...')).not.toBeInTheDocument();
+    });
+
+    it('resets activeSessionId and workspace state when tenantId changes', async () => {
+      mockUseAuth.mockReturnValue(makeAuth('Owner'));
+
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = init?.method ?? 'GET';
+        const currentTenant = mockUseAuth().tenantId;
+
+        if (url === '/api/v1/copilot/sessions' && method === 'GET') {
+          if (currentTenant === 'tenant-1') {
+            return makeJsonResponse([
+              {
+                id: 'sess-ws-1',
+                title: 'Phiên Workspace 1',
+                lastMessageAt: '2026-12-02T10:00:00Z',
+                createdAt: '2026-12-02T09:00:00Z',
+              } satisfies ChatSessionDto,
+            ]);
+          }
+          return makeJsonResponse([
+            {
+              id: 'sess-ws-2',
+              title: 'Phiên Workspace 2',
+              lastMessageAt: '2026-12-02T11:00:00Z',
+              createdAt: '2026-12-02T10:00:00Z',
+            } satisfies ChatSessionDto,
+          ]);
+        }
+
+        if (url === '/api/v1/copilot/sessions/sess-ws-1/messages' && method === 'GET') {
+          return makeJsonResponse([]);
+        }
+        if (url === '/api/v1/copilot/sessions/sess-ws-2/messages' && method === 'GET') {
+          return makeJsonResponse([]);
+        }
+        return makeJsonResponse({}, 404);
+      });
+
+      const queryClient = new QueryClient({
+        defaultOptions: {
+          queries: { retry: false },
+          mutations: { retry: false },
+        },
+      });
+
+      const { rerender } = render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/assistant']}>
+            <CopilotPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      expect(await screen.findByRole('heading', { name: 'Phiên Workspace 1' })).toBeInTheDocument();
+
+      // Switch workspace to tenant-2
+      mockUseAuth.mockReturnValue({
+        ...makeAuth('Accountant'),
+        tenantId: 'tenant-2',
+        workspaces: [
+          { tenantId: 'tenant-2', tenantName: 'Công ty SME Bắc Nam', tenantSlug: 'bac-nam', role: 'Accountant' },
+        ],
+      });
+
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/assistant']}>
+            <CopilotPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      expect(await screen.findByRole('heading', { name: 'Phiên Workspace 2' })).toBeInTheDocument();
+      expect(screen.queryByText('Phiên Workspace 1')).not.toBeInTheDocument();
+      expect(
+        fetchMock.mock.calls.some(([u]) => u === '/api/v1/copilot/sessions/sess-ws-2/messages'),
+      ).toBe(true);
+    });
   });
 });

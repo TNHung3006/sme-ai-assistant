@@ -34,6 +34,7 @@
     <ProjectReference Include="..\..\src\backend\SmeAssistant.Api\SmeAssistant.Api.csproj" />
     <ProjectReference Include="..\..\src\backend\Modules\DocumentRag\DocumentRag.csproj" />
     <ProjectReference Include="..\..\src\backend\Modules\AiAgent\AiAgent.csproj" />
+    <ProjectReference Include="..\..\src\backend\Modules\AnomalyAutomation\AnomalyAutomation.csproj" />
   </ItemGroup>
 
 </Project>

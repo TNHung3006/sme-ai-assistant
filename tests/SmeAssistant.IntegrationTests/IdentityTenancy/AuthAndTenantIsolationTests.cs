@@ -21,6 +21,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using SmeAssistant.Api.Authorization;
+using SmeAssistant.Modules.AnomalyAutomation.Persistence;
 using SmeAssistant.Modules.ErpCore.Persistence;
 using SmeAssistant.Modules.IdentityTenancy.Authorization;
 using SmeAssistant.Modules.IdentityTenancy.Contracts;
@@ -947,6 +948,15 @@ public sealed class AuthAndTenantIsolationTests
             await erpDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
         }
 
+        var anomalyOptions = new DbContextOptionsBuilder<AnomalyAutomationDbContext>()
+            .UseNpgsql(connString)
+            .AddInterceptors(interceptor)
+            .Options;
+        await using (var anomalyDb = new AnomalyAutomationDbContext(anomalyOptions, tenantContext))
+        {
+            await anomalyDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
+        }
+
         await using (var rlsConn = new NpgsqlConnection(connString))
         {
             await rlsConn.OpenAsync();
@@ -1176,6 +1186,9 @@ public sealed class AuthAndTenantIsolationTests
 
             var erpDb = scope.ServiceProvider.GetRequiredService<ErpDbContext>();
             await erpDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
+
+            var anomalyDb = scope.ServiceProvider.GetRequiredService<AnomalyAutomationDbContext>();
+            await anomalyDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
         }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)

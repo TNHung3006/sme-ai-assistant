@@ -17,6 +17,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using SmeAssistant.Modules.AnomalyAutomation.Persistence;
 using SmeAssistant.Modules.ErpCore.Contracts;
 using SmeAssistant.Modules.ErpCore.Domain;
 using SmeAssistant.Modules.ErpCore.Jobs;
@@ -614,6 +615,9 @@ public sealed class ExcelImportTests
 
             var erpDb = scope.ServiceProvider.GetRequiredService<ErpDbContext>();
             await erpDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
+
+            var anomalyDb = scope.ServiceProvider.GetRequiredService<AnomalyAutomationDbContext>();
+            await anomalyDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
         }
 
         public HttpClient CreateAuthorizedClient(string accessToken)

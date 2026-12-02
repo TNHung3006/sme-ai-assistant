@@ -14,6 +14,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
+using SmeAssistant.Modules.AnomalyAutomation.Persistence;
 using SmeAssistant.Modules.ErpCore.Contracts;
 using SmeAssistant.Modules.ErpCore.Domain;
 using SmeAssistant.Modules.ErpCore.Persistence;
@@ -725,6 +726,13 @@ public sealed class CatalogAndRbacProjectionTests
             await erpDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
         }
 
+        await using (var anomalyDb = new AnomalyAutomationDbContext(
+            new DbContextOptionsBuilder<AnomalyAutomationDbContext>().UseNpgsql(connString).AddInterceptors(interceptor).Options,
+            tenantContext))
+        {
+            await anomalyDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
+        }
+
         await using (var rlsConn = new NpgsqlConnection(connString))
         {
             await rlsConn.OpenAsync();
@@ -1141,6 +1149,9 @@ public sealed class CatalogAndRbacProjectionTests
 
             var erpDb = scope.ServiceProvider.GetRequiredService<ErpDbContext>();
             await erpDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
+
+            var anomalyDb = scope.ServiceProvider.GetRequiredService<AnomalyAutomationDbContext>();
+            await anomalyDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
         }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)

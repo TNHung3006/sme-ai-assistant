@@ -19,6 +19,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using SmeAssistant.Modules.AnomalyAutomation.Persistence;
 using SmeAssistant.Modules.DocumentRag.Contracts;
 using SmeAssistant.Modules.DocumentRag.Domain;
 using SmeAssistant.Modules.DocumentRag.Jobs;
@@ -615,6 +616,9 @@ public sealed class HybridRagAndAclTests
 
             var ragDb = scope.ServiceProvider.GetRequiredService<DocumentRagDbContext>();
             await ragDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
+
+            var anomalyDb = scope.ServiceProvider.GetRequiredService<AnomalyAutomationDbContext>();
+            await anomalyDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
         }
 
         public HttpClient CreateAuthorizedClient(string accessToken)

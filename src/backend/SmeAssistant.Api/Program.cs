@@ -12,6 +12,8 @@ using SmeAssistant.Api.Middleware;
 using SmeAssistant.Api.Stubs;
 using SmeAssistant.Modules.AiAgent.Persistence;
 using SmeAssistant.Modules.AiAgent.Services;
+using SmeAssistant.Modules.AnomalyAutomation.Persistence;
+using SmeAssistant.Modules.AnomalyAutomation.Services;
 using SmeAssistant.Modules.DocumentRag.Persistence;
 using SmeAssistant.Modules.DocumentRag.Services;
 using SmeAssistant.Modules.ErpCore.Persistence;
@@ -27,6 +29,7 @@ builder.Services.AddIdentityTenancyModule(builder.Configuration, builder.Environ
 builder.Services.AddErpCoreModule();
 builder.Services.AddDocumentRagModule(builder.Configuration);
 builder.Services.AddAiAgentModule(builder.Configuration);
+builder.Services.AddAnomalyAutomationModule(builder.Configuration);
 
 static (bool UseInMemory, bool UseSqlite, string? ConnectionString) ResolveDatabaseMode(
     IConfiguration configuration,
@@ -75,6 +78,7 @@ builder.Services.AddDbContext<IdentityDbContext>(ConfigureAppDbContext);
 builder.Services.AddDbContext<ErpDbContext>(ConfigureAppDbContext);
 builder.Services.AddDbContext<DocumentRagDbContext>(ConfigureAppDbContext);
 builder.Services.AddDbContext<AiAgentDbContext>(ConfigureAppDbContext);
+builder.Services.AddDbContext<AnomalyAutomationDbContext>(ConfigureAppDbContext);
 
 builder.Services.AddHangfire((sp, config) =>
 {
@@ -123,6 +127,7 @@ app.MapErpTransactionEndpoints();
 app.MapImportEndpoints();
 app.MapDocumentEndpoints();
 app.MapCopilotChatEndpoints();
+app.MapApprovalEndpoints();
 
 app.Run();
 

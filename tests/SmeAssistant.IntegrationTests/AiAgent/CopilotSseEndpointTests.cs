@@ -24,6 +24,7 @@ using Microsoft.SemanticKernel;
 using SmeAssistant.Modules.AiAgent.Contracts;
 using SmeAssistant.Modules.AiAgent.Orchestration;
 using SmeAssistant.Modules.AiAgent.Persistence;
+using SmeAssistant.Modules.AnomalyAutomation.Persistence;
 using SmeAssistant.Modules.DocumentRag.Contracts;
 using SmeAssistant.Modules.DocumentRag.Domain;
 using SmeAssistant.Modules.DocumentRag.Jobs;
@@ -599,6 +600,9 @@ public sealed class CopilotSseEndpointTests
 
             var aiDb = scope.ServiceProvider.GetRequiredService<AiAgentDbContext>();
             await aiDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
+
+            var anomalyDb = scope.ServiceProvider.GetRequiredService<AnomalyAutomationDbContext>();
+            await anomalyDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
         }
 
         public HttpClient CreateAuthorizedClient(string accessToken)

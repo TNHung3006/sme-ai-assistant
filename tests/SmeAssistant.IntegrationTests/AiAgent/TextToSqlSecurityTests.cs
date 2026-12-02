@@ -18,6 +18,7 @@ using Npgsql;
 using SmeAssistant.Modules.AiAgent.Domain;
 using SmeAssistant.Modules.AiAgent.Persistence;
 using SmeAssistant.Modules.AiAgent.Sql;
+using SmeAssistant.Modules.AnomalyAutomation.Persistence;
 using SmeAssistant.Modules.ErpCore.Domain;
 using SmeAssistant.Modules.ErpCore.Persistence;
 using SmeAssistant.Modules.IdentityTenancy.Contracts;
@@ -401,6 +402,13 @@ public sealed class TextToSqlSecurityTests
             await aiDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
         }
 
+        await using (var anomalyDb = new AnomalyAutomationDbContext(
+            new DbContextOptionsBuilder<AnomalyAutomationDbContext>().UseNpgsql(connString).AddInterceptors(interceptor).Options,
+            tenantContext))
+        {
+            await anomalyDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
+        }
+
         await using (var scriptConn = new NpgsqlConnection(connString))
         {
             await scriptConn.OpenAsync();
@@ -765,6 +773,9 @@ public sealed class TextToSqlSecurityTests
 
             var aiDb = scope.ServiceProvider.GetRequiredService<AiAgentDbContext>();
             await aiDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
+
+            var anomalyDb = scope.ServiceProvider.GetRequiredService<AnomalyAutomationDbContext>();
+            await anomalyDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
         }
 
         public HttpClient CreateAuthorizedClient(string accessToken)

@@ -113,7 +113,8 @@ public sealed class WorkspaceMemberService : IWorkspaceMemberService
             return Result<WorkspaceMemberDto>.Failure("INVALID_ROLE", $"Workspace role '{newRole}' is invalid.");
         }
 
-        return await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
+        var now = _timeProvider.GetUtcNow();
+        var txResult = await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
         {
             var membership = await _db.TenantMemberships
                 .Include(m => m.User)
@@ -122,48 +123,52 @@ public sealed class WorkspaceMemberService : IWorkspaceMemberService
 
             if (membership is null)
             {
-                return Result<WorkspaceMemberDto>.Failure("MEMBERSHIP_NOT_FOUND", "Workspace membership was not found.");
+                return (Result: Result<WorkspaceMemberDto>.Failure("MEMBERSHIP_NOT_FOUND", "Workspace membership was not found."), PreviousRole: (string?)null);
             }
 
             if (!string.Equals(membership.Status, MembershipStatus.Active, StringComparison.Ordinal))
             {
-                return Result<WorkspaceMemberDto>.Failure("MEMBERSHIP_REVOKED", "Cannot change role for a revoked member.");
+                return (Result: Result<WorkspaceMemberDto>.Failure("MEMBERSHIP_REVOKED", "Cannot change role for a revoked member."), PreviousRole: (string?)null);
             }
 
             if (string.Equals(membership.Role, WorkspaceRoles.Owner, StringComparison.Ordinal)
                 && !string.Equals(newRole, WorkspaceRoles.Owner, StringComparison.Ordinal)
                 && !await HasOtherActiveOwnerAsync(tenantId, membership.Id, token).ConfigureAwait(false))
             {
-                return Result<WorkspaceMemberDto>.Failure(
+                return (Result: Result<WorkspaceMemberDto>.Failure(
                     "LAST_OWNER_PROTECTED",
-                    "Cannot demote the last active workspace Owner.");
+                    "Cannot demote the last active workspace Owner."), PreviousRole: (string?)null);
             }
 
             var previousRole = membership.Role;
-            var now = _timeProvider.GetUtcNow();
             membership.Role = newRole;
             membership.UpdatedAt = now;
 
             await _db.SaveChangesAsync(token).ConfigureAwait(false);
+            return (Result: Result<WorkspaceMemberDto>.Success(MapMember(membership)), PreviousRole: (string?)previousRole);
+        }, ct).ConfigureAwait(false);
 
+        if (txResult.Result.IsSuccess)
+        {
             await _auditWriter.WriteAsync(new AuditEntry(
                 tenantId,
                 _tenantContext.UserId,
                 "Human",
                 "Workspace.MemberRoleUpdated",
                 "TenantMembership",
-                membership.Id.ToString("D"),
-                PayloadBeforeJson: JsonSerializer.Serialize(new { role = previousRole }),
+                membershipId.ToString("D"),
+                PayloadBeforeJson: JsonSerializer.Serialize(new { role = txResult.PreviousRole }),
                 PayloadAfterJson: JsonSerializer.Serialize(new { role = newRole }),
-                OccurredAt: now), token).ConfigureAwait(false);
+                OccurredAt: now), ct).ConfigureAwait(false);
+        }
 
-            return Result<WorkspaceMemberDto>.Success(MapMember(membership));
-        }, ct).ConfigureAwait(false);
+        return txResult.Result;
     }
 
     public async Task<Result> RevokeMemberAsync(Guid tenantId, Guid membershipId, CancellationToken ct = default)
     {
-        return await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
+        var now = _timeProvider.GetUtcNow();
+        var result = await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
         {
             var membership = await _db.TenantMemberships
                 .FirstOrDefaultAsync(m => m.Id == membershipId && m.TenantId == tenantId, token)
@@ -183,7 +188,6 @@ public sealed class WorkspaceMemberService : IWorkspaceMemberService
                     "Cannot revoke the last active workspace Owner.");
             }
 
-            var now = _timeProvider.GetUtcNow();
             membership.Status = MembershipStatus.Revoked;
             membership.UpdatedAt = now;
 
@@ -198,18 +202,22 @@ public sealed class WorkspaceMemberService : IWorkspaceMemberService
             }
 
             await _db.SaveChangesAsync(token).ConfigureAwait(false);
+            return Result.Success();
+        }, ct).ConfigureAwait(false);
 
+        if (result.IsSuccess)
+        {
             await _auditWriter.WriteAsync(new AuditEntry(
                 tenantId,
                 _tenantContext.UserId,
                 "Human",
                 "Workspace.MemberRevoked",
                 "TenantMembership",
-                membership.Id.ToString("D"),
-                OccurredAt: now), token).ConfigureAwait(false);
+                membershipId.ToString("D"),
+                OccurredAt: now), ct).ConfigureAwait(false);
+        }
 
-            return Result.Success();
-        }, ct).ConfigureAwait(false);
+        return result;
     }
 
     public async Task<IReadOnlyList<WorkspaceMemberDto>> ListMembersAsync(Guid tenantId, CancellationToken ct = default)

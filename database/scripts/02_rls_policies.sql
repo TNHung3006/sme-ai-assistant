@@ -353,3 +353,107 @@ CREATE POLICY tenant_isolation_chat_messages ON chat_messages
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON chat_sessions, chat_messages TO app_rw_role;
 REVOKE ALL ON chat_sessions, chat_messages FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+
+
+-- 10. AnomalyAutomation HITL approval queue, idempotency receipts, and immutable audit_logs
+ALTER TABLE action_proposals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE action_proposals FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_action_proposals ON action_proposals;
+CREATE POLICY tenant_isolation_action_proposals ON action_proposals
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE action_execution_receipts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE action_execution_receipts FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_action_execution_receipts ON action_execution_receipts;
+CREATE POLICY tenant_isolation_action_execution_receipts ON action_execution_receipts
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON action_proposals, action_execution_receipts TO app_rw_role;
+REVOKE ALL ON action_proposals, action_execution_receipts FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+
+ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_logs FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_audit_logs ON audit_logs;
+CREATE POLICY tenant_isolation_audit_logs ON audit_logs
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+REVOKE ALL ON audit_logs FROM PUBLIC, app_rw_role, ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+GRANT SELECT, INSERT ON audit_logs TO app_rw_role;
+
+CREATE OR REPLACE FUNCTION fn_prevent_audit_logs_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION 'audit_logs is immutable: % operations are forbidden.', TG_OP
+        USING ERRCODE = '42501';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_audit_logs_immutable ON audit_logs;
+CREATE TRIGGER trg_audit_logs_immutable
+    BEFORE UPDATE OR DELETE ON audit_logs
+    FOR EACH ROW
+    EXECUTE FUNCTION fn_prevent_audit_logs_mutation();
+
+CREATE OR REPLACE FUNCTION fn_list_platform_audit_logs(
+    p_action text DEFAULT NULL,
+    p_entity_type text DEFAULT NULL,
+    p_actor_type text DEFAULT NULL,
+    p_limit int DEFAULT 50,
+    p_offset int DEFAULT 0
+)
+RETURNS TABLE (
+    id uuid,
+    tenant_id uuid,
+    actor_user_id uuid,
+    actor_type text,
+    action text,
+    entity_type text,
+    entity_id text,
+    payload_before_json text,
+    payload_after_json text,
+    ip_address text,
+    occurred_at timestamptz,
+    created_at timestamptz,
+    updated_at timestamptz
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT
+        a.id,
+        a.tenant_id,
+        a.actor_user_id,
+        a.actor_type::text,
+        a.action::text,
+        a.entity_type::text,
+        a.entity_id::text,
+        a.payload_before_json::text,
+        a.payload_after_json::text,
+        a.ip_address::text,
+        a.occurred_at,
+        a.created_at,
+        a.updated_at
+    FROM public.audit_logs a
+    WHERE (p_action IS NULL OR a.action = p_action)
+      AND (p_entity_type IS NULL OR a.entity_type = p_entity_type)
+      AND (p_actor_type IS NULL OR a.actor_type = p_actor_type)
+    ORDER BY a.occurred_at DESC, a.created_at DESC
+    LIMIT GREATEST(1, LEAST(COALESCE(p_limit, 50), 200))
+    OFFSET GREATEST(0, COALESCE(p_offset, 0));
+$$;
+
+REVOKE ALL ON FUNCTION fn_list_platform_audit_logs(text, text, text, int, int) FROM PUBLIC, ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+GRANT EXECUTE ON FUNCTION fn_list_platform_audit_logs(text, text, text, int, int) TO app_rw_role;

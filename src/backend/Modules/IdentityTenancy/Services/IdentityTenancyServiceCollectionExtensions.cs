@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -43,7 +44,10 @@ public static class IdentityTenancyServiceCollectionExtensions
         });
 
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-            .AddJwtBearer();
+            .AddJwtBearer()
+            .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(
+                ApiKeyAuthenticationDefaults.AuthenticationScheme,
+                _ => { });
         services.AddSingleton<IConfigureOptions<JwtBearerOptions>, ConfigureJwtBearerOptions>();
 
         services.AddIdentityTenancyPolicies();
@@ -51,6 +55,7 @@ public static class IdentityTenancyServiceCollectionExtensions
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IPlatformAdminService, PlatformAdminService>();
         services.AddScoped<IWorkspaceMemberService, WorkspaceMemberService>();
+        services.AddScoped<IApiSyncKeyService, ApiSyncKeyService>();
 
         return services;
     }

@@ -7,6 +7,7 @@ import {
   CheckSquare,
   ChevronDown,
   FileText,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -60,6 +61,12 @@ export function AppShell() {
       to: '/settings/members',
       label: 'Cài đặt thành viên',
       icon: Settings,
+      visible: hasWorkspace && role === 'Owner',
+    },
+    {
+      to: '/settings/integrations',
+      label: 'Tích hợp API & Kiểm toán',
+      icon: KeyRound,
       visible: hasWorkspace && role === 'Owner',
     },
     {

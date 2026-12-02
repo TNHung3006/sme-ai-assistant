@@ -26,6 +26,7 @@ public static class ErpCoreServiceCollectionExtensions
         services.AddScoped<IInvoiceService, InvoiceService>();
         services.AddScoped<IProcurementService, ProcurementService>();
         services.AddScoped<IExcelImportService, ExcelImportService>();
+        services.AddScoped<IExternalSyncService, ExternalSyncService>();
         services.AddScoped<ExecuteImportJob>();
         services.AddScoped<ITenantProvisioningHook, DefaultWarehouseProvisioningHook>();
 

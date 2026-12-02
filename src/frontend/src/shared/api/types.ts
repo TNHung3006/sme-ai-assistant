@@ -659,3 +659,51 @@ export interface PolishDraftResponse {
   modelName: string;
   usedFallback: boolean;
 }
+
+export type ApiSyncScope = 'sync:products' | 'sync:inventory' | 'sync:orders' | 'sync:invoices';
+
+export interface ApiSyncKeyDto {
+  id: string;
+  tenantId: string;
+  name: string;
+  keyPrefix: string;
+  scopes: (ApiSyncScope | string)[];
+  expiresAt: string | null;
+  revokedAt: string | null;
+  lastUsedAt: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  isActive: boolean;
+}
+
+export interface CreateApiSyncKeyRequest {
+  name: string;
+  scopes: ApiSyncScope[];
+  expiresAt?: string | null;
+}
+
+export interface CreateApiSyncKeyResponse {
+  id: string;
+  tenantId: string;
+  name: string;
+  keyPrefix: string;
+  scopes: (ApiSyncScope | string)[];
+  expiresAt: string | null;
+  createdAt: string;
+  plaintextKey: string;
+}
+
+export interface AuditLogDto {
+  id: string;
+  tenantId: string;
+  actorUserId: string | null;
+  actorType: string;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  payloadBeforeJson: string | null;
+  payloadAfterJson: string | null;
+  ipAddress: string | null;
+  occurredAt: string;
+  createdAt: string;
+}

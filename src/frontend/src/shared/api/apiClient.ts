@@ -45,6 +45,12 @@ const VIETNAMESE_ERROR_MESSAGES: Record<string, string> = {
   ANOMALY_NOT_FOUND: 'Không tìm thấy cảnh báo.',
   INVALID_REJECTION_REASON: 'Vui lòng nhập lý do từ chối.',
   INVALID_EMAIL_PAYLOAD: 'Thông tin email người nhận, tiêu đề hoặc nội dung không hợp lệ.',
+  ORDER_ORIGIN_CONFLICT: 'Không thể ghi đè đơn hàng được tạo từ ERP nội bộ.',
+  INVOICE_ORIGIN_CONFLICT: 'Không thể ghi đè hóa đơn được tạo từ ERP nội bộ.',
+  API_KEY_NOT_FOUND: 'Không tìm thấy API Sync Key.',
+  INVALID_API_KEY_NAME: 'Vui lòng nhập tên API Key hợp lệ.',
+  INVALID_API_KEY_SCOPES: 'Vui lòng chọn ít nhất một phạm vi đồng bộ (scope) hợp lệ.',
+  INVALID_API_KEY_EXPIRY: 'Thời điểm hết hạn phải lớn hơn thời điểm hiện tại.',
 };
 
 export class ApiError extends Error {

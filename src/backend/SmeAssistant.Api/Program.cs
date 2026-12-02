@@ -125,9 +125,11 @@ app.MapGet("/health", () => Results.Ok(new
 app.MapAuthEndpoints();
 app.MapPlatformAdminEndpoints();
 app.MapWorkspaceMemberEndpoints();
+app.MapApiSyncKeyEndpoints();
 app.MapErpCatalogEndpoints();
 app.MapErpTransactionEndpoints();
 app.MapImportEndpoints();
+app.MapExternalSyncEndpoints();
 app.MapDocumentEndpoints();
 app.MapCopilotChatEndpoints();
 app.MapApprovalEndpoints();

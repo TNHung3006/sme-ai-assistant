@@ -8,6 +8,7 @@ public static class AuditActorTypes
     public const string AiSystem = "AiSystem";
     public const string PlatformAdmin = "PlatformAdmin";
     public const string System = "System";
+    public const string ApiSync = "ApiSync";
 }
 
 /// <summary>

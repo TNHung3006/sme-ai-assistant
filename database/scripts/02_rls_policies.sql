@@ -479,3 +479,60 @@ CREATE POLICY tenant_isolation_tenant_alert_rules ON tenant_alert_rules
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON anomalies, tenant_alert_rules TO app_rw_role;
 REVOKE ALL ON anomalies, tenant_alert_rules FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+
+-- 12. IdentityTenancy api_sync_keys (FORCE RLS + SECURITY DEFINER lookup for pre-tenant X-API-Key auth)
+ALTER TABLE api_sync_keys ENABLE ROW LEVEL SECURITY;
+ALTER TABLE api_sync_keys FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_api_sync_keys ON api_sync_keys;
+CREATE POLICY tenant_isolation_api_sync_keys ON api_sync_keys
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON api_sync_keys TO app_rw_role;
+REVOKE ALL ON api_sync_keys FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+
+CREATE OR REPLACE FUNCTION fn_lookup_api_sync_key_by_hash(p_key_hash text)
+RETURNS TABLE (
+    id uuid,
+    tenant_id uuid,
+    name text,
+    key_prefix text,
+    key_hash text,
+    scopes text,
+    expires_at timestamptz,
+    revoked_at timestamptz,
+    last_used_at timestamptz,
+    created_by uuid,
+    created_at timestamptz,
+    updated_at timestamptz,
+    tenant_is_active boolean
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT
+        k.id,
+        k.tenant_id,
+        k.name::text,
+        k.key_prefix::text,
+        k.key_hash::text,
+        k.scopes::text,
+        k.expires_at,
+        k.revoked_at,
+        k.last_used_at,
+        k.created_by,
+        k.created_at,
+        k.updated_at,
+        t.is_active AS tenant_is_active
+    FROM public.api_sync_keys k
+    INNER JOIN public.tenants t ON t.id = k.tenant_id
+    WHERE k.key_hash = p_key_hash
+    LIMIT 1;
+$$;
+
+REVOKE ALL ON FUNCTION fn_lookup_api_sync_key_by_hash(text) FROM PUBLIC, ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+GRANT EXECUTE ON FUNCTION fn_lookup_api_sync_key_by_hash(text) TO app_rw_role;

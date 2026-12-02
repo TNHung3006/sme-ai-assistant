@@ -13,6 +13,7 @@ import { OrdersPage } from '../features/erp/OrdersPage';
 import { ProcurementPage } from '../features/erp/ProcurementPage';
 import { ProductsPage } from '../features/erp/ProductsPage';
 import { TenantsPage } from '../features/platform-admin/TenantsPage';
+import { ApiKeysAndAuditPage } from '../features/settings/ApiKeysAndAuditPage';
 import { MembersPage } from '../features/settings/MembersPage';
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -79,6 +80,14 @@ export function AppRouter() {
             element={
               <RequireOwner>
                 <MembersPage />
+              </RequireOwner>
+            }
+          />
+          <Route
+            path="settings/integrations"
+            element={
+              <RequireOwner>
+                <ApiKeysAndAuditPage />
               </RequireOwner>
             }
           />

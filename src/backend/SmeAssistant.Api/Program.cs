@@ -109,6 +109,7 @@ app.MapAuthEndpoints();
 app.MapPlatformAdminEndpoints();
 app.MapWorkspaceMemberEndpoints();
 app.MapErpCatalogEndpoints();
+app.MapErpTransactionEndpoints();
 
 app.Run();
 

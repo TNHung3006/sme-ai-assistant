@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using SmeAssistant.Modules.ErpCore.Domain;
 using SmeAssistant.Modules.ErpCore.Persistence;
 using SmeAssistant.SharedKernel.Common;
 using SmeAssistant.SharedKernel.Contracts;
@@ -43,6 +44,30 @@ internal static class ErpServiceHelpers
             if (TryGetSqliteErrorCodes(current, out var errorCode, out var extendedCode) &&
                 (extendedCode == 2067 ||
                  (errorCode == 19 && current.Message.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase))))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static bool IsInventoryBalanceUniqueViolation(DbUpdateException exception)
+    {
+        if (!IsUniqueConstraintViolation(exception))
+        {
+            return false;
+        }
+
+        for (var current = exception.InnerException; current is not null; current = current.InnerException)
+        {
+            if (current is PostgresException pgEx &&
+                pgEx.ConstraintName?.Contains("inventory_balances", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return true;
+            }
+
+            if (current.Message.Contains("inventory_balances", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -106,6 +131,114 @@ internal static class ErpServiceHelpers
             }
         }
     }
+
+    public static async Task<InventoryBalance?> LoadInventoryBalanceForUpdateAsync(
+        ErpDbContext db,
+        Guid tenantId,
+        Guid warehouseId,
+        Guid productId,
+        CancellationToken ct)
+    {
+        if (db.Database.IsNpgsql())
+        {
+            var lockedRows = await db.InventoryBalances
+                .FromSqlInterpolated($"""
+                    SELECT id, tenant_id, warehouse_id, product_id, qty_on_hand, qty_reserved, version, created_at, updated_at
+                    FROM inventory_balances
+                    WHERE tenant_id = {tenantId}
+                      AND warehouse_id = {warehouseId}
+                      AND product_id = {productId}
+                    FOR UPDATE
+                    """)
+                .IgnoreQueryFilters()
+                .ToListAsync(ct)
+                .ConfigureAwait(false);
+            return lockedRows.FirstOrDefault();
+        }
+
+        return await db.InventoryBalances
+            .FirstOrDefaultAsync(
+                b => b.TenantId == tenantId && b.WarehouseId == warehouseId && b.ProductId == productId,
+                ct)
+            .ConfigureAwait(false);
+    }
+
+    public static string GenerateDocumentNumber(string prefix, DateTimeOffset now)
+        => $"{prefix}-{now:yyyyMMdd}-{Guid.NewGuid().ToString("N")[..8].ToUpperInvariant()}";
+
+    public static bool TryResolveDocumentNumber(
+        string? rawNumber,
+        string prefix,
+        DateTimeOffset now,
+        string errorCode,
+        string label,
+        out string resolvedNumber,
+        out (string Code, string Message)? error)
+    {
+        if (rawNumber is not null && string.IsNullOrWhiteSpace(rawNumber))
+        {
+            resolvedNumber = string.Empty;
+            error = (errorCode, $"{label} cannot be blank.");
+            return false;
+        }
+
+        resolvedNumber = rawNumber is null
+            ? GenerateDocumentNumber(prefix, now)
+            : rawNumber.Trim();
+
+        if (resolvedNumber.Length > 100)
+        {
+            error = (errorCode, $"{label} cannot exceed 100 characters.");
+            return false;
+        }
+
+        error = null;
+        return true;
+    }
+
+    public static Task<Warehouse?> ResolveWarehouseAsync(
+        ErpDbContext db,
+        Guid tenantId,
+        Guid? warehouseId,
+        CancellationToken ct)
+        => warehouseId.HasValue
+            ? db.Warehouses
+                .AsNoTracking()
+                .FirstOrDefaultAsync(w => w.Id == warehouseId.Value && w.TenantId == tenantId, ct)
+            : db.Warehouses
+                .AsNoTracking()
+                .FirstOrDefaultAsync(w => w.TenantId == tenantId && w.IsDefault, ct);
+
+    public static async Task<(Dictionary<Guid, Product>? Products, (string Code, string Message)? Error)> LoadActiveProductsAsync(
+        ErpDbContext db,
+        Guid tenantId,
+        IReadOnlyCollection<Guid> productIds,
+        CancellationToken ct)
+    {
+        var products = await db.Products
+            .AsNoTracking()
+            .Where(p => p.TenantId == tenantId && productIds.Contains(p.Id))
+            .ToDictionaryAsync(p => p.Id, ct)
+            .ConfigureAwait(false);
+
+        foreach (var productId in productIds)
+        {
+            if (!products.TryGetValue(productId, out var prod))
+            {
+                return (null, ("PRODUCT_NOT_FOUND", "Product was not found."));
+            }
+
+            if (!prod.IsActive)
+            {
+                return (null, ("PRODUCT_INACTIVE", $"Product '{prod.Sku}' is inactive."));
+            }
+        }
+
+        return (products, null);
+    }
+
+    public static decimal RoundMoney(decimal value)
+        => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 
     public static Task WriteAuditAsync(
         IAuditWriter auditWriter,

@@ -26,7 +26,7 @@ public static class ErpCatalogEndpoints
         group.MapGet("/", async (ICatalogService catalog, CancellationToken ct) =>
         {
             var items = await catalog.ListProductsAsync(ct).ConfigureAwait(false);
-            return Results.Ok(ToObjectList(items));
+            return Results.Ok(EndpointResultExtensions.ToObjectList(items));
         }).RequireAuthorization(PolicyNames.WorkspaceMember);
 
         group.MapGet("/{id:guid}", async (Guid id, ICatalogService catalog, CancellationToken ct) =>
@@ -76,16 +76,13 @@ public static class ErpCatalogEndpoints
         group.MapGet("/", async (Guid? warehouseId, Guid? productId, ICatalogService catalog, CancellationToken ct) =>
         {
             var items = await catalog.ListInventoryAsync(warehouseId, productId, ct).ConfigureAwait(false);
-            return Results.Ok(ToObjectList(items));
+            return Results.Ok(EndpointResultExtensions.ToObjectList(items));
         }).RequireAuthorization(PolicyNames.WorkspaceMember);
 
         group.MapGet("/transactions", async (Guid? warehouseId, Guid? productId, ICatalogService catalog, CancellationToken ct) =>
-        {
-            var result = await catalog.ListInventoryTransactionsAsync(warehouseId, productId, ct).ConfigureAwait(false);
-            return result.IsFailure || result.Value is null
-                ? result.ToHttpProblem()
-                : Results.Ok(ToObjectList(result.Value));
-        }).RequireAuthorization(ErpPolicyNames.InventoryTransactionRead);
+            (await catalog.ListInventoryTransactionsAsync(warehouseId, productId, ct).ConfigureAwait(false))
+                .ToOkObjectListOrProblem())
+            .RequireAuthorization(ErpPolicyNames.InventoryTransactionRead);
 
         group.MapPost("/adjustments", async (AdjustInventoryRequest request, ICatalogService catalog, CancellationToken ct) =>
             (await catalog.AdjustInventoryAsync(request, ct).ConfigureAwait(false)).ToOkOrProblem())
@@ -97,7 +94,7 @@ public static class ErpCatalogEndpoints
         group.MapGet("/", async (ICatalogService catalog, CancellationToken ct) =>
         {
             var items = await catalog.ListCustomersAsync(ct).ConfigureAwait(false);
-            return Results.Ok(ToObjectList(items));
+            return Results.Ok(EndpointResultExtensions.ToObjectList(items));
         }).RequireAuthorization(PolicyNames.WorkspaceMember);
 
         group.MapGet("/{id:guid}", async (Guid id, ICatalogService catalog, CancellationToken ct) =>
@@ -165,7 +162,4 @@ public static class ErpCatalogEndpoints
             (await contracts.DeleteContractAsync(id, ct).ConfigureAwait(false)).ToNoContentOrProblem())
             .RequireAuthorization(PolicyNames.FinanceAccess);
     }
-
-    private static List<object> ToObjectList<T>(IEnumerable<T> items)
-        => items.Select(item => (object)item!).ToList();
 }

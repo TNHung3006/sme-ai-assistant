@@ -44,11 +44,15 @@ internal static class EndpointResultExtensions
                 => StatusCodes.Status403Forbidden,
             "TENANT_NOT_FOUND" or "MEMBERSHIP_NOT_FOUND" or "INVITATION_NOT_FOUND"
                 or "PRODUCT_NOT_FOUND" or "WAREHOUSE_NOT_FOUND" or "CUSTOMER_NOT_FOUND" or "SUPPLIER_NOT_FOUND" or "CONTRACT_NOT_FOUND"
+                or "ORDER_NOT_FOUND" or "INVOICE_NOT_FOUND" or "PURCHASE_REQUEST_NOT_FOUND" or "GOODS_RECEIPT_NOT_FOUND"
                 => StatusCodes.Status404NotFound,
             "TENANT_SLUG_EXISTS" or "INVITATION_ALREADY_ACCEPTED" or "LAST_OWNER_PROTECTED"
                 or "PRODUCT_SKU_EXISTS" or "PRODUCT_IN_USE" or "WAREHOUSE_CODE_EXISTS" or "WAREHOUSE_IN_USE"
                 or "DEFAULT_WAREHOUSE_PROTECTED" or "CUSTOMER_CODE_EXISTS" or "SUPPLIER_CODE_EXISTS"
                 or "CONTRACT_NO_EXISTS" or "INSUFFICIENT_STOCK"
+                or "ORDER_NO_EXISTS" or "INVALID_ORDER_STATUS" or "INVOICE_ALREADY_PAID" or "INVOICE_CANCELLED"
+                or "PAYMENT_EXCEEDS_BALANCE" or "PURCHASE_REQUEST_NO_EXISTS" or "INVALID_PR_STATUS"
+                or "GOODS_RECEIPT_NO_EXISTS" or "OVER_RECEIPT_NOT_ALLOWED"
                 => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest
         };
@@ -62,6 +66,14 @@ internal static class EndpointResultExtensions
         => result.IsFailure || result.Value is null
             ? result.ToHttpProblem()
             : Results.Ok((object)result.Value);
+
+    public static IResult ToOkObjectListOrProblem<T>(this Result<IReadOnlyList<T>> result)
+        => result.IsFailure || result.Value is null
+            ? result.ToHttpProblem()
+            : Results.Ok(ToObjectList(result.Value));
+
+    public static List<object> ToObjectList<T>(IEnumerable<T> items)
+        => items.Select(item => (object)item!).ToList();
 
     public static IResult ToCreatedOrProblem<T>(this Result<T> result, Func<T, string> locationFactory)
         => result.IsFailure || result.Value is null

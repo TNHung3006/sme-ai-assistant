@@ -711,7 +711,7 @@ public sealed class CatalogService : ICatalogService
                 return Result<InventoryBalanceDto>.Failure("PRODUCT_NOT_FOUND", "Product was not found.");
             }
 
-            var balance = await LoadInventoryBalanceForUpdateAsync(tenantId, warehouse.Id, product.Id, token)
+            var balance = await ErpServiceHelpers.LoadInventoryBalanceForUpdateAsync(_db, tenantId, warehouse.Id, product.Id, token)
                 .ConfigureAwait(false);
 
             var currentOnHand = balance?.QtyOnHand ?? 0m;
@@ -1263,36 +1263,6 @@ public sealed class CatalogService : ICatalogService
         }
 
         return result;
-    }
-
-    private async Task<InventoryBalance?> LoadInventoryBalanceForUpdateAsync(
-        Guid tenantId,
-        Guid warehouseId,
-        Guid productId,
-        CancellationToken ct)
-    {
-        if (_db.Database.IsNpgsql())
-        {
-            var lockedRows = await _db.InventoryBalances
-                .FromSqlInterpolated($"""
-                    SELECT id, tenant_id, warehouse_id, product_id, qty_on_hand, qty_reserved, version, created_at, updated_at
-                    FROM inventory_balances
-                    WHERE tenant_id = {tenantId}
-                      AND warehouse_id = {warehouseId}
-                      AND product_id = {productId}
-                    FOR UPDATE
-                    """)
-                .IgnoreQueryFilters()
-                .ToListAsync(ct)
-                .ConfigureAwait(false);
-            return lockedRows.FirstOrDefault();
-        }
-
-        return await _db.InventoryBalances
-            .FirstOrDefaultAsync(
-                b => b.TenantId == tenantId && b.WarehouseId == warehouseId && b.ProductId == productId,
-                ct)
-            .ConfigureAwait(false);
     }
 
     private async Task ClearExistingDefaultWarehouseAsync(

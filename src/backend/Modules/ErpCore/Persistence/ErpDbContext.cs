@@ -37,6 +37,13 @@ public sealed class ErpDbContext : DbContext
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<Supplier> Suppliers => Set<Supplier>();
     public DbSet<Contract> Contracts => Set<Contract>();
+    public DbSet<SalesOrder> SalesOrders => Set<SalesOrder>();
+    public DbSet<SalesOrderItem> SalesOrderItems => Set<SalesOrderItem>();
+    public DbSet<Invoice> Invoices => Set<Invoice>();
+    public DbSet<PurchaseRequest> PurchaseRequests => Set<PurchaseRequest>();
+    public DbSet<PurchaseRequestItem> PurchaseRequestItems => Set<PurchaseRequestItem>();
+    public DbSet<GoodsReceipt> GoodsReceipts => Set<GoodsReceipt>();
+    public DbSet<GoodsReceiptItem> GoodsReceiptItems => Set<GoodsReceiptItem>();
 
     public async Task<T> ExecuteInTransactionAsync<T>(
         Func<CancellationToken, Task<T>> action,
@@ -213,6 +220,193 @@ public sealed class ErpDbContext : DbContext
 
             entity.HasIndex(e => new { e.TenantId, e.ContractNo }).IsUnique();
             entity.HasIndex(e => new { e.TenantId, e.DocumentId });
+        });
+
+        modelBuilder.Entity<SalesOrder>(entity =>
+        {
+            ConfigureTenantScopedEntity(entity, "sales_orders");
+            entity.Property(e => e.OrderNo).HasColumnName("order_no").HasMaxLength(100).IsRequired();
+            entity.Property(e => e.CustomerId).HasColumnName("customer_id").IsRequired();
+            entity.Property(e => e.SalesRepId).HasColumnName("sales_rep_id");
+            entity.Property(e => e.WarehouseId).HasColumnName("warehouse_id").IsRequired();
+            entity.Property(e => e.OrderDate).HasColumnName("order_date").IsRequired();
+            entity.Property(e => e.Origin).HasColumnName("origin").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.Subtotal).HasColumnName("subtotal").HasPrecision(18, 2).IsRequired();
+            entity.Property(e => e.DiscountAmount).HasColumnName("discount_amount").HasPrecision(18, 2).IsRequired();
+            entity.Property(e => e.TaxAmount).HasColumnName("tax_amount").HasPrecision(18, 2).IsRequired();
+            entity.Property(e => e.TotalAmount).HasColumnName("total_amount").HasPrecision(18, 2).IsRequired();
+            entity.Property(e => e.TotalCost).HasColumnName("total_cost").HasPrecision(18, 2).IsRequired();
+            entity.Property(e => e.ExternalRefId).HasColumnName("external_ref_id").HasMaxLength(150);
+            entity.Property(e => e.Version).HasColumnName("version").IsConcurrencyToken().IsRequired();
+
+            entity.HasIndex(e => new { e.TenantId, e.OrderNo }).IsUnique();
+            entity.HasIndex(e => new { e.TenantId, e.SalesRepId });
+            entity.HasIndex(e => new { e.TenantId, e.OrderDate });
+            entity.HasIndex(e => new { e.TenantId, e.ExternalRefId });
+
+            entity.HasOne(e => e.Customer)
+                .WithMany()
+                .HasForeignKey(e => e.CustomerId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.Warehouse)
+                .WithMany()
+                .HasForeignKey(e => e.WarehouseId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<SalesOrderItem>(entity =>
+        {
+            ConfigureTenantScopedEntity(entity, "sales_order_items");
+            entity.Property(e => e.SalesOrderId).HasColumnName("sales_order_id").IsRequired();
+            entity.Property(e => e.ProductId).HasColumnName("product_id").IsRequired();
+            entity.Property(e => e.Qty).HasColumnName("qty").HasPrecision(18, 4).IsRequired();
+            entity.Property(e => e.UnitPrice).HasColumnName("unit_price").HasPrecision(18, 2).IsRequired();
+            entity.Property(e => e.UnitCost).HasColumnName("unit_cost").HasPrecision(18, 2).IsRequired();
+            entity.Property(e => e.LineTotal).HasColumnName("line_total").HasPrecision(18, 2).IsRequired();
+
+            entity.HasIndex(e => new { e.TenantId, e.SalesOrderId });
+            entity.HasIndex(e => new { e.TenantId, e.ProductId });
+
+            entity.HasOne(e => e.SalesOrder)
+                .WithMany(o => o.Items)
+                .HasForeignKey(e => e.SalesOrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.Product)
+                .WithMany()
+                .HasForeignKey(e => e.ProductId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<Invoice>(entity =>
+        {
+            ConfigureTenantScopedEntity(entity, "invoices");
+            entity.Property(e => e.InvoiceNo).HasColumnName("invoice_no").HasMaxLength(100).IsRequired();
+            entity.Property(e => e.SalesOrderId).HasColumnName("sales_order_id");
+            entity.Property(e => e.CustomerId).HasColumnName("customer_id").IsRequired();
+            entity.Property(e => e.IssueDate).HasColumnName("issue_date").IsRequired();
+            entity.Property(e => e.DueDate).HasColumnName("due_date").IsRequired();
+            entity.Property(e => e.TotalAmount).HasColumnName("total_amount").HasPrecision(18, 2).IsRequired();
+            entity.Property(e => e.PaidAmount).HasColumnName("paid_amount").HasPrecision(18, 2).IsRequired();
+            entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.Origin).HasColumnName("origin").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.ExternalRefId).HasColumnName("external_ref_id").HasMaxLength(150);
+            entity.Property(e => e.Version).HasColumnName("version").IsConcurrencyToken().IsRequired();
+
+            entity.HasIndex(e => new { e.TenantId, e.InvoiceNo }).IsUnique();
+            entity.HasIndex(e => new { e.TenantId, e.SalesOrderId });
+            entity.HasIndex(e => new { e.TenantId, e.DueDate });
+            entity.HasIndex(e => new { e.TenantId, e.ExternalRefId });
+
+            entity.HasOne(e => e.SalesOrder)
+                .WithMany()
+                .HasForeignKey(e => e.SalesOrderId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.Customer)
+                .WithMany()
+                .HasForeignKey(e => e.CustomerId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<PurchaseRequest>(entity =>
+        {
+            ConfigureTenantScopedEntity(entity, "purchase_requests");
+            entity.Property(e => e.RequestNo).HasColumnName("request_no").HasMaxLength(100).IsRequired();
+            entity.Property(e => e.SupplierId).HasColumnName("supplier_id");
+            entity.Property(e => e.WarehouseId).HasColumnName("warehouse_id").IsRequired();
+            entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.Source).HasColumnName("source").HasMaxLength(30).IsRequired();
+            entity.Property(e => e.TotalQty).HasColumnName("total_qty").HasPrecision(18, 4).IsRequired();
+            entity.Property(e => e.EstimatedAmount).HasColumnName("estimated_amount").HasPrecision(18, 2).IsRequired();
+            entity.Property(e => e.Reason).HasColumnName("reason").HasMaxLength(1000);
+            entity.Property(e => e.CreatedBy).HasColumnName("created_by");
+            entity.Property(e => e.ApprovedBy).HasColumnName("approved_by");
+            entity.Property(e => e.ApprovedAt).HasColumnName("approved_at");
+            entity.Property(e => e.Version).HasColumnName("version").IsConcurrencyToken().IsRequired();
+
+            entity.HasIndex(e => new { e.TenantId, e.RequestNo }).IsUnique();
+            entity.HasIndex(e => new { e.TenantId, e.Status });
+
+            entity.HasOne(e => e.Supplier)
+                .WithMany()
+                .HasForeignKey(e => e.SupplierId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.Warehouse)
+                .WithMany()
+                .HasForeignKey(e => e.WarehouseId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<PurchaseRequestItem>(entity =>
+        {
+            ConfigureTenantScopedEntity(entity, "purchase_request_items");
+            entity.Property(e => e.PurchaseRequestId).HasColumnName("purchase_request_id").IsRequired();
+            entity.Property(e => e.ProductId).HasColumnName("product_id").IsRequired();
+            entity.Property(e => e.QtyRequested).HasColumnName("qty_requested").HasPrecision(18, 4).IsRequired();
+            entity.Property(e => e.QtyReceived).HasColumnName("qty_received").HasPrecision(18, 4).IsRequired();
+            entity.Property(e => e.UnitCost).HasColumnName("unit_cost").HasPrecision(18, 2).IsRequired();
+            entity.Property(e => e.LineTotal).HasColumnName("line_total").HasPrecision(18, 2).IsRequired();
+
+            entity.HasIndex(e => new { e.TenantId, e.PurchaseRequestId });
+            entity.HasIndex(e => new { e.TenantId, e.ProductId });
+
+            entity.HasOne(e => e.PurchaseRequest)
+                .WithMany(pr => pr.Items)
+                .HasForeignKey(e => e.PurchaseRequestId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.Product)
+                .WithMany()
+                .HasForeignKey(e => e.ProductId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<GoodsReceipt>(entity =>
+        {
+            ConfigureTenantScopedEntity(entity, "goods_receipts");
+            entity.Property(e => e.ReceiptNo).HasColumnName("receipt_no").HasMaxLength(100).IsRequired();
+            entity.Property(e => e.PurchaseRequestId).HasColumnName("purchase_request_id").IsRequired();
+            entity.Property(e => e.WarehouseId).HasColumnName("warehouse_id").IsRequired();
+            entity.Property(e => e.SupplierId).HasColumnName("supplier_id");
+            entity.Property(e => e.ReceivedAt).HasColumnName("received_at").IsRequired();
+            entity.Property(e => e.ReceivedBy).HasColumnName("received_by");
+            entity.Property(e => e.Notes).HasColumnName("notes").HasMaxLength(1000);
+
+            entity.HasIndex(e => new { e.TenantId, e.ReceiptNo }).IsUnique();
+            entity.HasIndex(e => new { e.TenantId, e.PurchaseRequestId });
+
+            entity.HasOne(e => e.PurchaseRequest)
+                .WithMany()
+                .HasForeignKey(e => e.PurchaseRequestId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.Warehouse)
+                .WithMany()
+                .HasForeignKey(e => e.WarehouseId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.Supplier)
+                .WithMany()
+                .HasForeignKey(e => e.SupplierId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<GoodsReceiptItem>(entity =>
+        {
+            ConfigureTenantScopedEntity(entity, "goods_receipt_items");
+            entity.Property(e => e.GoodsReceiptId).HasColumnName("goods_receipt_id").IsRequired();
+            entity.Property(e => e.ProductId).HasColumnName("product_id").IsRequired();
+            entity.Property(e => e.QtyReceived).HasColumnName("qty_received").HasPrecision(18, 4).IsRequired();
+            entity.Property(e => e.UnitCost).HasColumnName("unit_cost").HasPrecision(18, 2).IsRequired();
+
+            entity.HasIndex(e => new { e.TenantId, e.GoodsReceiptId });
+            entity.HasIndex(e => new { e.TenantId, e.ProductId });
+
+            entity.HasOne(e => e.GoodsReceipt)
+                .WithMany(gr => gr.Items)
+                .HasForeignKey(e => e.GoodsReceiptId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.Product)
+                .WithMany()
+                .HasForeignKey(e => e.ProductId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         if (string.Equals(Database.ProviderName, "Microsoft.EntityFrameworkCore.Sqlite", StringComparison.Ordinal))

@@ -10,6 +10,8 @@ public static class ErpPolicyNames
 {
     public const string SupplierRead = "ErpSupplierRead";
     public const string InventoryTransactionRead = "ErpInventoryTransactionRead";
+    public const string ProcurementRead = "ErpProcurementRead";
+    public const string OrderComplete = "ErpOrderComplete";
 
     public static IServiceCollection AddErpCorePolicies(this IServiceCollection services)
     {
@@ -18,6 +20,8 @@ public static class ErpPolicyNames
         var builder = services.AddAuthorizationBuilder();
         AddWorkspaceRolePolicy(builder, SupplierRead, WorkspaceRoles.Owner, WorkspaceRoles.Accountant, WorkspaceRoles.WarehouseManager);
         AddWorkspaceRolePolicy(builder, InventoryTransactionRead, WorkspaceRoles.Owner, WorkspaceRoles.Accountant, WorkspaceRoles.WarehouseManager);
+        AddWorkspaceRolePolicy(builder, ProcurementRead, WorkspaceRoles.Owner, WorkspaceRoles.Accountant, WorkspaceRoles.WarehouseManager);
+        AddWorkspaceRolePolicy(builder, OrderComplete, WorkspaceRoles.Owner, WorkspaceRoles.WarehouseManager, WorkspaceRoles.SalesStaff);
 
         return services;
     }

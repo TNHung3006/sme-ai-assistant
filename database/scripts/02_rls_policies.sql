@@ -180,3 +180,70 @@ CREATE POLICY tenant_isolation_contracts ON contracts
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON warehouses, products, inventory_balances, inventory_transactions, customers, suppliers, contracts TO app_rw_role;
 REVOKE ALL ON warehouses, products, inventory_balances, inventory_transactions, customers, suppliers, contracts FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+
+-- 5. ErpCore transactional tenant-scoped tables
+ALTER TABLE sales_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sales_orders FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_sales_orders ON sales_orders;
+CREATE POLICY tenant_isolation_sales_orders ON sales_orders
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE sales_order_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sales_order_items FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_sales_order_items ON sales_order_items;
+CREATE POLICY tenant_isolation_sales_order_items ON sales_order_items
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE invoices FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_invoices ON invoices;
+CREATE POLICY tenant_isolation_invoices ON invoices
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE purchase_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE purchase_requests FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_purchase_requests ON purchase_requests;
+CREATE POLICY tenant_isolation_purchase_requests ON purchase_requests
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE purchase_request_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE purchase_request_items FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_purchase_request_items ON purchase_request_items;
+CREATE POLICY tenant_isolation_purchase_request_items ON purchase_request_items
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE goods_receipts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE goods_receipts FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_goods_receipts ON goods_receipts;
+CREATE POLICY tenant_isolation_goods_receipts ON goods_receipts
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE goods_receipt_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE goods_receipt_items FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_goods_receipt_items ON goods_receipt_items;
+CREATE POLICY tenant_isolation_goods_receipt_items ON goods_receipt_items
+    FOR ALL
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON sales_orders, sales_order_items, invoices, purchase_requests, purchase_request_items, goods_receipts, goods_receipt_items TO app_rw_role;
+REVOKE ALL ON sales_orders, sales_order_items, invoices, purchase_requests, purchase_request_items, goods_receipts, goods_receipt_items FROM ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;

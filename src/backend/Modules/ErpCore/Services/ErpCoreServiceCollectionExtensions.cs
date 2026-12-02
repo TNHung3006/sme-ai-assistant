@@ -20,6 +20,9 @@ public static class ErpCoreServiceCollectionExtensions
 
         services.AddScoped<ICatalogService, CatalogService>();
         services.AddScoped<IContractService, ContractService>();
+        services.AddScoped<ISalesOrderService, SalesOrderService>();
+        services.AddScoped<IInvoiceService, InvoiceService>();
+        services.AddScoped<IProcurementService, ProcurementService>();
         services.AddScoped<ITenantProvisioningHook, DefaultWarehouseProvisioningHook>();
 
         return services;

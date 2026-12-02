@@ -346,3 +346,99 @@ export interface ImportJobDto {
   createdAt: string;
   updatedAt: string;
 }
+
+export type DocumentType = 'Contract' | 'Invoice' | 'Sop' | 'Policy' | 'Other';
+
+export type DocumentAccessLevel =
+  | 'PublicInternal'
+  | 'Sales'
+  | 'Warehouse'
+  | 'Finance'
+  | 'ExecutiveConfidential';
+
+export type DocumentStatus = 'Pending' | 'Indexing' | 'Ready' | 'PausedQuota' | 'Failed';
+
+export interface DocumentDto {
+  id: string;
+  versionGroupId: string;
+  versionNumber: number;
+  isLatest: boolean;
+  title: string;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  sha256Hash: string;
+  docType: DocumentType | string;
+  accessLevel: DocumentAccessLevel | string;
+  status: DocumentStatus | string;
+  forceVisionOcr: boolean;
+  errorMessage: string | null;
+  pageCount: number;
+  chunkCount: number;
+  uploadedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  indexedAt: string | null;
+}
+
+export interface RagSearchRequest {
+  query: string;
+  topK?: number;
+  minScore?: number;
+}
+
+export interface RagChunkHit {
+  documentId: string;
+  fileName: string;
+  title: string;
+  pageNumber: number;
+  sectionTitle: string | null;
+  excerpt: string;
+  rrfScore: number;
+  vectorScore: number;
+  keywordScore: number;
+}
+
+export interface ContractMetadataSuggestion {
+  documentId: string;
+  contractNo: string | null;
+  title: string | null;
+  counterpartyName: string | null;
+  counterpartyEmail: string | null;
+  startDate: string | null;
+  endDate: string | null;
+  contractValue: number | null;
+}
+
+export type CounterpartyType = 'Customer' | 'Supplier' | 'Partner';
+export type ContractStatus = 'Active' | 'ExpiringSoon' | 'Expired' | 'Terminated';
+
+export interface ContractDto {
+  id: string;
+  tenantId: string;
+  contractNo: string;
+  title: string;
+  counterpartyType: CounterpartyType | string;
+  counterpartyName: string;
+  counterpartyEmail: string | null;
+  startDate: string;
+  endDate: string;
+  contractValue: number;
+  status: ContractStatus | string;
+  documentId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateContractRequest {
+  contractNo: string;
+  title: string;
+  counterpartyType: CounterpartyType | string;
+  counterpartyName: string;
+  counterpartyEmail?: string | null;
+  startDate: string;
+  endDate: string;
+  contractValue: number;
+  status?: ContractStatus | string | null;
+  documentId?: string | null;
+}

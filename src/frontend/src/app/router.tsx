@@ -5,6 +5,7 @@ import { useAuth } from './AuthContext';
 import { AcceptInvitationPage } from '../features/auth/AcceptInvitationPage';
 import { LoginPage } from '../features/auth/LoginPage';
 import { DashboardPage, FeatureStubPage } from '../features/dashboard/DashboardPage';
+import { DocumentVaultPage } from '../features/documents/DocumentVaultPage';
 import { OrdersPage } from '../features/erp/OrdersPage';
 import { ProcurementPage } from '../features/erp/ProcurementPage';
 import { ProductsPage } from '../features/erp/ProductsPage';
@@ -87,16 +88,7 @@ export function AppRouter() {
               />
             }
           />
-          <Route
-            path="documents"
-            element={
-              <FeatureStubPage
-                title="Kho tài liệu & Vector RAG"
-                phase="Giai đoạn 2"
-                description="Tải lên hợp đồng, quy trình nội bộ (PDF/DOCX) để đánh chỉ mục ngữ nghĩa vào Qdrant."
-              />
-            }
-          />
+          <Route path="documents" element={<DocumentVaultPage />} />
           <Route
             path="alerts"
             element={

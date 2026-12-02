@@ -21,9 +21,22 @@ const VIETNAMESE_ERROR_MESSAGES: Record<string, string> = {
   INVITATION_ALREADY_ACCEPTED: 'Lời mời này đã được chấp nhận trước đó.',
   UNSUPPORTED_FILE_FORMAT: 'Chỉ hỗ trợ tệp định dạng .xlsx hoặc .csv.',
   EMPTY_IMPORT_FILE: 'Tệp tải lên rỗng hoặc không có dữ liệu.',
-  FILE_TOO_LARGE: 'Kích thước tệp vượt quá giới hạn 10 MB.',
+  FILE_TOO_LARGE: 'Kích thước tệp vượt quá giới hạn cho phép.',
   INVALID_IMPORT_STATUS: 'Trạng thái công việc import không hợp lệ.',
   INVALID_COLUMN_MAPPING: 'Ánh xạ cột không hợp lệ với tiêu đề tệp.',
+  INVALID_DOC_TYPE: 'Loại tài liệu không hợp lệ.',
+  INVALID_ACCESS_LEVEL: 'Mức phân quyền tài liệu không hợp lệ.',
+  ACCESS_LEVEL_FORBIDDEN: 'Vai trò hiện tại không được phép gán mức phân quyền này.',
+  EMPTY_DOCUMENT_FILE: 'Vui lòng chọn tệp tài liệu để tải lên.',
+  INVALID_DOCUMENT_FORMAT: 'Chỉ hỗ trợ tệp định dạng .pdf hoặc .docx.',
+  DOCUMENT_NOT_FOUND: 'Không tìm thấy tài liệu hoặc tài liệu đã bị xóa.',
+  DOCUMENT_ACCESS_DENIED: 'Bạn không có quyền truy cập tài liệu này.',
+  INVALID_SEARCH_QUERY: 'Vui lòng nhập từ khóa tìm kiếm.',
+  CONTRACT_NO_EXISTS: 'Số hợp đồng đã tồn tại trong hệ thống.',
+  INVALID_CONTRACT_NO: 'Số hợp đồng không hợp lệ.',
+  INVALID_COUNTERPARTY_TYPE: 'Loại đối tác phải là Khách hàng, Nhà cung cấp hoặc Đối tác.',
+  INVALID_DATE_RANGE: 'Ngày kết thúc hợp đồng phải lớn hơn hoặc bằng ngày bắt đầu.',
+  INVALID_CONTRACT_STATUS: 'Trạng thái hợp đồng không hợp lệ.',
 };
 
 export class ApiError extends Error {
@@ -149,10 +162,15 @@ async function executeFetch(path: string, options: RequestOptions): Promise<Resp
   });
 }
 
-export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+async function executeFetchWithRefresh(path: string, options: RequestOptions = {}): Promise<Response> {
   let response = await executeFetch(path, options);
 
-  if (response.status === 401 && !options.skipAuthRefresh && !path.startsWith('/api/v1/auth/login') && !path.startsWith('/api/v1/auth/refresh')) {
+  if (
+    response.status === 401 &&
+    !options.skipAuthRefresh &&
+    !path.startsWith('/api/v1/auth/login') &&
+    !path.startsWith('/api/v1/auth/refresh')
+  ) {
     const refreshed = await refreshAccessToken();
     if (refreshed?.accessToken) {
       response = await executeFetch(path, options);
@@ -162,6 +180,12 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   if (!response.ok) {
     throw await parseErrorResponse(response);
   }
+
+  return response;
+}
+
+export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const response = await executeFetchWithRefresh(path, options);
 
   if (response.status === 204) {
     return undefined as T;
@@ -175,9 +199,16 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   return JSON.parse(text) as T;
 }
 
+export async function apiRequestBlob(path: string, options: RequestOptions = {}): Promise<Blob> {
+  const response = await executeFetchWithRefresh(path, { ...options, method: 'GET' });
+  return response.blob();
+}
+
 export const apiClient = {
   get: <T>(path: string, options?: RequestOptions) =>
     apiRequest<T>(path, { ...options, method: 'GET' }),
+  getBlob: (path: string, options?: RequestOptions) =>
+    apiRequestBlob(path, options),
   post: <T>(path: string, body?: unknown, options?: RequestOptions) =>
     apiRequest<T>(path, { ...options, method: 'POST', body }),
   put: <T>(path: string, body?: unknown, options?: RequestOptions) =>

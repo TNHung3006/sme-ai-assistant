@@ -1,3 +1,4 @@
+using Npgsql;
 using SmeAssistant.Modules.AiAgent.Sql;
 using SmeAssistant.SharedKernel.Contracts;
 
@@ -58,6 +59,13 @@ public sealed class StaticSqlGuardrailTests
     [InlineData("SELECT order_date::text FROM vw_revenue_daily UNION ALL TABLE users", WorkspaceRoles.Owner)]
     [InlineData("SELECT * FROM vw_revenue_daily FOR UPDATE", WorkspaceRoles.Owner)]
     [InlineData("SELECT set_config('app.current_tenant_id', '00000000-0000-0000-0000-000000000001', true)", WorkspaceRoles.Owner)]
+    [InlineData("SELECT U&\"\\0073et_config\"('app.current_tenant_id', '00000000-0000-0000-0000-000000000001', true) FROM vw_revenue_daily", WorkspaceRoles.Owner)]
+    [InlineData("SELECT U&\"!0073et_config\"('app.current_tenant_id', '00000000-0000-0000-0000-000000000001', true) UESCAPE '!' FROM vw_revenue_daily", WorkspaceRoles.Owner)]
+    [InlineData("SELECT * FROM \"us\\0065rs\"", WorkspaceRoles.Owner)]
+    [InlineData("SELECT query_to_xml_and_xmlschema('SELECT set_config(''app.current_tenant_id'', ''00000000-0000-0000-0000-000000000001'', true)', true, false, '') FROM vw_revenue_daily", WorkspaceRoles.Owner)]
+    [InlineData("SELECT table_to_xml_and_xmlschema('users', true, false, '') FROM vw_revenue_daily", WorkspaceRoles.Owner)]
+    [InlineData("SELECT schema_to_xml('public', true, false, '') FROM vw_revenue_daily", WorkspaceRoles.Owner)]
+    [InlineData("SELECT cursor_to_xmlschema('cur', true, false, '') FROM vw_revenue_daily", WorkspaceRoles.Owner)]
     [InlineData("SELECT current_setting('app.current_tenant_id', true)", WorkspaceRoles.Owner)]
     [InlineData("SELECT $$'; DROP TABLE users; --$$ FROM vw_revenue_daily", WorkspaceRoles.Owner)]
     [InlineData("SELECT * FROM vw_revenue_daily WHERE order_date = '2026-01-01\\'; DROP TABLE users --'", WorkspaceRoles.Owner)]
@@ -198,5 +206,25 @@ public sealed class StaticSqlGuardrailTests
         Assert.Empty(_registry.GetAllowedViews("UnknownRole"));
         Assert.Throws<ArgumentException>(() => _registry.GetDbReadOnlyRole("UnknownRole"));
         Assert.Equal(string.Empty, _registry.BuildPromptSchemaForRole("UnknownRole"));
+    }
+
+    [Theory]
+    [InlineData("42702", SqlFailureKind.SyntaxOrColumnError, true)]
+    [InlineData("42703", SqlFailureKind.SyntaxOrColumnError, true)]
+    [InlineData("42601", SqlFailureKind.SyntaxOrColumnError, true)]
+    [InlineData("42501", SqlFailureKind.PermissionOrSecurityError, false)]
+    [InlineData("57014", SqlFailureKind.Timeout, false)]
+    public void SafeExecutor_ClassifyExecutionFailure_HandlesPostgresSqlStatesIncluding42702(
+        string sqlState,
+        SqlFailureKind expectedKind,
+        bool expectedRetryable)
+    {
+        var pgEx = new PostgresException("PostgreSQL test error", "ERROR", "ERROR", sqlState);
+
+        var (kind, retryable, message) = SafeTextToSqlExecutor.ClassifyExecutionFailure(pgEx, 5000);
+
+        Assert.Equal(expectedKind, kind);
+        Assert.Equal(expectedRetryable, retryable);
+        Assert.Equal("PostgreSQL test error", message);
     }
 }

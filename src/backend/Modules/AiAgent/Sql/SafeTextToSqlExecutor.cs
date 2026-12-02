@@ -692,10 +692,16 @@ public sealed class SafeTextToSqlExecutor : ISafeTextToSqlExecutor
     private (SqlFailureKind Kind, bool Retryable, string Message) ClassifyFailure(
         Exception ex,
         CancellationToken outerCt)
+        => ClassifyExecutionFailure(ex, _timeoutMs, outerCt);
+
+    public static (SqlFailureKind Kind, bool Retryable, string Message) ClassifyExecutionFailure(
+        Exception ex,
+        int timeoutMs,
+        CancellationToken outerCt = default)
     {
         if (ex is TimeoutException || (ex is OperationCanceledException && !outerCt.IsCancellationRequested))
         {
-            return (SqlFailureKind.Timeout, false, $"SQL query exceeded the {_timeoutMs}ms execution timeout.");
+            return (SqlFailureKind.Timeout, false, $"SQL query exceeded the {timeoutMs}ms execution timeout.");
         }
 
         if (ex is PostgresException pgEx)
@@ -710,7 +716,7 @@ public sealed class SafeTextToSqlExecutor : ISafeTextToSqlExecutor
                 return (SqlFailureKind.PermissionOrSecurityError, false, pgEx.MessageText);
             }
 
-            if (pgEx.SqlState is "42601" or "42703" or "42883" or "42804" or "42803" or "42P10" or "42P01" or "22P02")
+            if (pgEx.SqlState is "42601" or "42703" or "42702" or "42883" or "42804" or "42803" or "42P10" or "42P01" or "22P02")
             {
                 return (SqlFailureKind.SyntaxOrColumnError, true, pgEx.MessageText);
             }

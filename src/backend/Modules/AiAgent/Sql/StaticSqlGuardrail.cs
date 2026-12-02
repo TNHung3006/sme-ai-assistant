@@ -52,6 +52,7 @@ public sealed class StaticSqlGuardrail : IStaticSqlGuardrail
         "ATTACH",
         "DETACH",
         "REPLACE",
+        "UESCAPE",
         "pg_catalog",
         "information_schema",
         "pg_roles",
@@ -71,9 +72,19 @@ public sealed class StaticSqlGuardrail : IStaticSqlGuardrail
         "inet_client_port",
         "txid_current",
         "query_to_xml",
+        "query_to_xmlschema",
+        "query_to_xml_and_xmlschema",
         "table_to_xml",
+        "table_to_xmlschema",
+        "table_to_xml_and_xmlschema",
         "cursor_to_xml",
+        "cursor_to_xmlschema",
         "database_to_xml",
+        "database_to_xmlschema",
+        "database_to_xml_and_xmlschema",
+        "schema_to_xml",
+        "schema_to_xmlschema",
+        "schema_to_xml_and_xmlschema",
         "sqlite_master",
         "sqlite_schema",
         "sqlite_temp_master",
@@ -197,6 +208,11 @@ public sealed class StaticSqlGuardrail : IStaticSqlGuardrail
             {
                 return true;
             }
+        }
+
+        if (text.Contains("_to_xml", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
         }
 
         return false;
@@ -326,6 +342,12 @@ public sealed class StaticSqlGuardrail : IStaticSqlGuardrail
                 var closed = false;
                 while (i < len)
                 {
+                    if (trimmed[i] == '\\')
+                    {
+                        error = "Backslash characters inside quoted identifiers are not allowed.";
+                        return false;
+                    }
+
                     if (trimmed[i] == '"')
                     {
                         if (i + 1 < len && trimmed[i + 1] == '"')
@@ -369,9 +391,12 @@ public sealed class StaticSqlGuardrail : IStaticSqlGuardrail
                 }
 
                 var word = trimmed[start..i];
-                if (i < len && (trimmed[i] == '\'' || (trimmed[i] == '&' && i + 1 < len && trimmed[i + 1] == '\'')))
+                if (i < len &&
+                    (trimmed[i] == '\'' ||
+                     trimmed[i] == '"' ||
+                     (trimmed[i] == '&' && i + 1 < len && (trimmed[i + 1] == '\'' || trimmed[i + 1] == '"'))))
                 {
-                    error = $"Prefixed string literals ('{word}...') are not allowed.";
+                    error = $"Prefixed string or identifier literals ('{word}...') are not allowed.";
                     return false;
                 }
 

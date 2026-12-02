@@ -68,6 +68,12 @@ public sealed class IdentityDbContext : DbContext
     {
         ArgumentNullException.ThrowIfNull(action);
 
+        if (Database.CurrentTransaction is not null && _tenantContext.TenantId != tenantId)
+        {
+            throw new InvalidOperationException(
+                $"Cannot switch tenant context from '{_tenantContext.TenantId}' to '{tenantId}' while a database transaction is already active.");
+        }
+
         if (_tenantContext is not MutableTenantContext mutable)
         {
             return await ExecuteInTransactionAsync(action, ct).ConfigureAwait(false);

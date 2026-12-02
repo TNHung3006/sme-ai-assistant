@@ -43,7 +43,7 @@ internal static class EndpointResultExtensions
                 => StatusCodes.Status403Forbidden,
             "TENANT_NOT_FOUND" or "MEMBERSHIP_NOT_FOUND" or "INVITATION_NOT_FOUND"
                 => StatusCodes.Status404NotFound,
-            "TENANT_SLUG_EXISTS" or "INVITATION_ALREADY_ACCEPTED"
+            "TENANT_SLUG_EXISTS" or "INVITATION_ALREADY_ACCEPTED" or "LAST_OWNER_PROTECTED"
                 => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest
         };

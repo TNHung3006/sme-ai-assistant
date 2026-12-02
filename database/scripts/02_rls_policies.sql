@@ -1,6 +1,7 @@
 -- ============================================================================
 -- 02_rls_policies.sql
--- Enables and forces PostgreSQL Row-Level Security (RLS) on tenant-scoped tables.
+-- Enables and forces PostgreSQL Row-Level Security (RLS) on tenant-scoped tables,
+-- and provisions narrow SECURITY DEFINER lookup functions for pre-tenant auth flows.
 -- Safe to run multiple times (idempotent).
 -- ============================================================================
 
@@ -43,3 +44,72 @@ BEGIN
     END IF;
 END
 $$;
+
+-- 3. Narrow SECURITY DEFINER functions for pre-tenant & cross-workspace auth lookups
+CREATE OR REPLACE FUNCTION fn_lookup_invitation_by_token_hash(p_token_hash text)
+RETURNS TABLE (
+    id uuid,
+    tenant_id uuid,
+    email text,
+    role text,
+    token_hash text,
+    expires_at timestamptz,
+    accepted_at timestamptz,
+    invited_by uuid,
+    created_at timestamptz,
+    updated_at timestamptz,
+    tenant_is_active boolean
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT
+        i.id,
+        i.tenant_id,
+        i.email::text,
+        i.role::text,
+        i.token_hash::text,
+        i.expires_at,
+        i.accepted_at,
+        i.invited_by,
+        i.created_at,
+        i.updated_at,
+        t.is_active AS tenant_is_active
+    FROM public.tenant_invitations i
+    INNER JOIN public.tenants t ON t.id = i.tenant_id
+    WHERE i.token_hash = p_token_hash
+    LIMIT 1;
+$$;
+
+REVOKE ALL ON FUNCTION fn_lookup_invitation_by_token_hash(text) FROM PUBLIC, ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+GRANT EXECUTE ON FUNCTION fn_lookup_invitation_by_token_hash(text) TO app_rw_role;
+
+CREATE OR REPLACE FUNCTION fn_list_user_active_workspaces(p_user_id uuid)
+RETURNS TABLE (
+    tenant_id uuid,
+    tenant_name text,
+    tenant_slug text,
+    role text
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT
+        m.tenant_id,
+        t.name::text AS tenant_name,
+        t.slug::text AS tenant_slug,
+        m.role::text AS role
+    FROM public.tenant_memberships m
+    INNER JOIN public.tenants t ON t.id = m.tenant_id
+    WHERE m.user_id = p_user_id
+      AND m.status = 'Active'
+      AND t.is_active = true
+    ORDER BY m.created_at;
+$$;
+
+REVOKE ALL ON FUNCTION fn_list_user_active_workspaces(uuid) FROM PUBLIC, ai_connector, ai_ro_owner, ai_ro_accountant, ai_ro_warehouse, ai_ro_sales;
+GRANT EXECUTE ON FUNCTION fn_list_user_active_workspaces(uuid) TO app_rw_role;

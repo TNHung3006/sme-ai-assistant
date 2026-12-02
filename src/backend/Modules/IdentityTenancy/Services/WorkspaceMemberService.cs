@@ -76,7 +76,7 @@ public sealed class WorkspaceMemberService : IWorkspaceMemberService
             UpdatedAt = now
         };
 
-        await _db.ExecuteInTransactionAsync(async token =>
+        await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
         {
             _db.TenantInvitations.Add(invitation);
             await _db.SaveChangesAsync(token).ConfigureAwait(false);
@@ -113,7 +113,7 @@ public sealed class WorkspaceMemberService : IWorkspaceMemberService
             return Result<WorkspaceMemberDto>.Failure("INVALID_ROLE", $"Workspace role '{newRole}' is invalid.");
         }
 
-        return await _db.ExecuteInTransactionAsync(async token =>
+        return await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
         {
             var membership = await _db.TenantMemberships
                 .Include(m => m.User)
@@ -128,6 +128,15 @@ public sealed class WorkspaceMemberService : IWorkspaceMemberService
             if (!string.Equals(membership.Status, MembershipStatus.Active, StringComparison.Ordinal))
             {
                 return Result<WorkspaceMemberDto>.Failure("MEMBERSHIP_REVOKED", "Cannot change role for a revoked member.");
+            }
+
+            if (string.Equals(membership.Role, WorkspaceRoles.Owner, StringComparison.Ordinal)
+                && !string.Equals(newRole, WorkspaceRoles.Owner, StringComparison.Ordinal)
+                && !await HasOtherActiveOwnerAsync(tenantId, membership.Id, token).ConfigureAwait(false))
+            {
+                return Result<WorkspaceMemberDto>.Failure(
+                    "LAST_OWNER_PROTECTED",
+                    "Cannot demote the last active workspace Owner.");
             }
 
             var previousRole = membership.Role;
@@ -154,7 +163,7 @@ public sealed class WorkspaceMemberService : IWorkspaceMemberService
 
     public async Task<Result> RevokeMemberAsync(Guid tenantId, Guid membershipId, CancellationToken ct = default)
     {
-        return await _db.ExecuteInTransactionAsync(async token =>
+        return await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
         {
             var membership = await _db.TenantMemberships
                 .FirstOrDefaultAsync(m => m.Id == membershipId && m.TenantId == tenantId, token)
@@ -163,6 +172,15 @@ public sealed class WorkspaceMemberService : IWorkspaceMemberService
             if (membership is null)
             {
                 return Result.Failure("MEMBERSHIP_NOT_FOUND", "Workspace membership was not found.");
+            }
+
+            if (string.Equals(membership.Status, MembershipStatus.Active, StringComparison.Ordinal)
+                && string.Equals(membership.Role, WorkspaceRoles.Owner, StringComparison.Ordinal)
+                && !await HasOtherActiveOwnerAsync(tenantId, membership.Id, token).ConfigureAwait(false))
+            {
+                return Result.Failure(
+                    "LAST_OWNER_PROTECTED",
+                    "Cannot revoke the last active workspace Owner.");
             }
 
             var now = _timeProvider.GetUtcNow();
@@ -196,7 +214,7 @@ public sealed class WorkspaceMemberService : IWorkspaceMemberService
 
     public async Task<IReadOnlyList<WorkspaceMemberDto>> ListMembersAsync(Guid tenantId, CancellationToken ct = default)
     {
-        return await _db.ExecuteInTransactionAsync(async token =>
+        return await _db.ExecuteInTenantTransactionAsync(tenantId, async token =>
         {
             return await _db.TenantMemberships
                 .AsNoTracking()
@@ -215,6 +233,16 @@ public sealed class WorkspaceMemberService : IWorkspaceMemberService
                 .ToListAsync(token)
                 .ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
+    }
+
+    private Task<bool> HasOtherActiveOwnerAsync(Guid tenantId, Guid excludedMembershipId, CancellationToken ct)
+    {
+        return _db.TenantMemberships.AnyAsync(
+            m => m.TenantId == tenantId
+                && m.Id != excludedMembershipId
+                && m.Role == WorkspaceRoles.Owner
+                && m.Status == MembershipStatus.Active,
+            ct);
     }
 
     private static WorkspaceMemberDto MapMember(TenantMembership m) => new(

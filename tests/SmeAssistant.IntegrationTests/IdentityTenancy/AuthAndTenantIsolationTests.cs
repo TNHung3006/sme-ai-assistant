@@ -569,6 +569,146 @@ public sealed class AuthAndTenantIsolationTests
     }
 
     [Fact]
+    public async Task RefreshToken_ConcurrentRotationRace_AllowsAtMostOneAndRevokesFamily()
+    {
+        await using var app = new IdentityTestFactory();
+        await app.InitializeAsync();
+        var admin = await app.SeedUserAsync("admin@platform.local", "AdminPass123!", "Admin", SystemRoles.PlatformAdmin);
+        var adminToken = await app.LoginAndGetTokenAsync(admin.Email, "AdminPass123!");
+        var tenant = await app.ProvisionTenantViaApiAsync(adminToken, "Race Co", "race-co", "owner@race.vn");
+
+        using var client1 = app.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var client2 = app.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+
+        var acceptResp = await client1.PostAsJsonAsync("/api/v1/auth/accept-invitation", new
+        {
+            token = tenant.OwnerInvitation.InviteToken,
+            password = "RacePass123!",
+            fullName = "Race Owner"
+        });
+        Assert.Equal(HttpStatusCode.OK, acceptResp.StatusCode);
+
+        var r1 = ExtractCookieValue(acceptResp, "sme_refresh_token");
+        Assert.False(string.IsNullOrWhiteSpace(r1));
+
+        Task<HttpResponseMessage> SendRefreshAsync(HttpClient httpClient)
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/refresh");
+            req.Headers.Add("Cookie", $"sme_refresh_token={r1}");
+            return httpClient.SendAsync(req);
+        }
+
+        var responses = await Task.WhenAll(SendRefreshAsync(client1), SendRefreshAsync(client2));
+
+        var okResponses = responses.Where(r => r.StatusCode == HttpStatusCode.OK).ToList();
+        var unauthorizedResponses = responses.Where(r => r.StatusCode == HttpStatusCode.Unauthorized).ToList();
+
+        Assert.Single(okResponses);
+        Assert.Single(unauthorizedResponses);
+
+        var winnerR2 = ExtractCookieValue(okResponses[0], "sme_refresh_token");
+        Assert.False(string.IsNullOrWhiteSpace(winnerR2));
+
+        // Because the concurrent loser detected reuse, the entire token family (including winner's R2) is revoked
+        var r2Req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/refresh");
+        r2Req.Headers.Add("Cookie", $"sme_refresh_token={winnerR2}");
+        var r2Resp = await client1.SendAsync(r2Req);
+        Assert.Equal(HttpStatusCode.Unauthorized, r2Resp.StatusCode);
+    }
+
+    [Fact]
+    public async Task WorkspaceMember_LastOwner_CannotBeDemotedOrRevoked()
+    {
+        await using var app = new IdentityTestFactory();
+        await app.InitializeAsync();
+        var admin = await app.SeedUserAsync("admin@platform.local", "AdminPass123!", "Admin", SystemRoles.PlatformAdmin);
+        var adminToken = await app.LoginAndGetTokenAsync(admin.Email, "AdminPass123!");
+        var tenant = await app.ProvisionTenantViaApiAsync(adminToken, "Sole Owner Co", "sole-owner-co", "owner1@sole.vn");
+
+        using var client = app.CreateClient();
+        var owner1Auth = await (await client.PostAsJsonAsync("/api/v1/auth/accept-invitation", new
+        {
+            token = tenant.OwnerInvitation.InviteToken,
+            password = "Owner1Pass123!",
+            fullName = "Owner One"
+        })).Content.ReadFromJsonAsync<AuthResponse>();
+        Assert.NotNull(owner1Auth);
+
+        using var owner1Client = app.CreateClient();
+        owner1Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", owner1Auth.AccessToken);
+
+        var members = await (await owner1Client.GetAsync("/api/v1/workspace/members"))
+            .Content.ReadFromJsonAsync<List<WorkspaceMemberDto>>();
+        Assert.NotNull(members);
+        var owner1Membership = Assert.Single(members);
+
+        // Sole Owner cannot be demoted or revoked -> 409 Conflict
+        var demoteSoleResp = await owner1Client.PatchAsJsonAsync(
+            $"/api/v1/workspace/members/{owner1Membership.MembershipId}/role",
+            new { role = WorkspaceRoles.Accountant });
+        Assert.Equal(HttpStatusCode.Conflict, demoteSoleResp.StatusCode);
+
+        var revokeSoleResp = await owner1Client.DeleteAsync($"/api/v1/workspace/members/{owner1Membership.MembershipId}");
+        Assert.Equal(HttpStatusCode.Conflict, revokeSoleResp.StatusCode);
+
+        // Add a second active Owner -> demoting the second Owner succeeds, leaving Owner1 protected again
+        var inviteOwner2 = await (await owner1Client.PostAsJsonAsync("/api/v1/workspace/invitations", new
+        {
+            email = "owner2@sole.vn",
+            role = WorkspaceRoles.Owner
+        })).Content.ReadFromJsonAsync<InviteMemberResponse>();
+        Assert.NotNull(inviteOwner2);
+
+        var acceptOwner2 = await client.PostAsJsonAsync("/api/v1/auth/accept-invitation", new
+        {
+            token = inviteOwner2.InviteToken,
+            password = "Owner2Pass123!",
+            fullName = "Owner Two"
+        });
+        Assert.Equal(HttpStatusCode.OK, acceptOwner2.StatusCode);
+
+        var updatedMembers = await (await owner1Client.GetAsync("/api/v1/workspace/members"))
+            .Content.ReadFromJsonAsync<List<WorkspaceMemberDto>>();
+        Assert.NotNull(updatedMembers);
+        var owner2Membership = updatedMembers.Single(m => m.Email == "owner2@sole.vn");
+
+        var demoteSecondResp = await owner1Client.PatchAsJsonAsync(
+            $"/api/v1/workspace/members/{owner2Membership.MembershipId}/role",
+            new { role = WorkspaceRoles.Accountant });
+        Assert.Equal(HttpStatusCode.OK, demoteSecondResp.StatusCode);
+
+        var revokeSoleAgain = await owner1Client.DeleteAsync($"/api/v1/workspace/members/{owner1Membership.MembershipId}");
+        Assert.Equal(HttpStatusCode.Conflict, revokeSoleAgain.StatusCode);
+    }
+
+    [Fact]
+    public async Task IdentityDbContext_ExecuteInTenantTransactionAsync_ThrowsOnTenantSwitchInsideActiveTransaction()
+    {
+        await using var connection = new SqliteConnection("DataSource=:memory:");
+        await connection.OpenAsync();
+
+        var tenantContext = new MutableTenantContext();
+        var options = new DbContextOptionsBuilder<IdentityDbContext>()
+            .UseSqlite(connection)
+            .Options;
+
+        var tenantA = Guid.NewGuid();
+        var tenantB = Guid.NewGuid();
+
+        await using var db = new IdentityDbContext(options, tenantContext);
+        await db.Database.EnsureCreatedAsync();
+
+        tenantContext.SetContext(tenantA, Guid.NewGuid(), WorkspaceRoles.Owner);
+        await using var tx = await db.Database.BeginTransactionAsync();
+
+        var sameTenantResult = await db.ExecuteInTenantTransactionAsync(tenantA, _ => Task.FromResult(42));
+        Assert.Equal(42, sameTenantResult);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            db.ExecuteInTenantTransactionAsync(tenantB, _ => Task.FromResult(99)));
+    }
+
+    [Fact]
     public async Task FourRolePolicies_AndHangfireDashboardFilter_EnforceStrictRbac()
     {
         await using var app = new IdentityTestFactory();
@@ -732,6 +872,14 @@ public sealed class AuthAndTenantIsolationTests
         Assert.Contains("current_setting('app.current_tenant_id'", sql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("::uuid", sql, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("BYPASSRLS", sql, StringComparison.OrdinalIgnoreCase);
+
+        foreach (var fnName in new[] { "fn_lookup_invitation_by_token_hash", "fn_list_user_active_workspaces" })
+        {
+            Assert.Matches(new Regex($@"CREATE\s+OR\s+REPLACE\s+FUNCTION\s+{fnName}\b", RegexOptions.IgnoreCase), sql);
+            Assert.Matches(new Regex($@"{fnName}[\s\S]*?SECURITY\s+DEFINER[\s\S]*?SET\s+search_path\s*=\s*public,\s*pg_temp", RegexOptions.IgnoreCase), sql);
+            Assert.Matches(new Regex($@"REVOKE\s+ALL\s+ON\s+FUNCTION\s+{fnName}\([^)]*\)\s+FROM\s+PUBLIC[^\n;]*ai_connector[^\n;]*ai_ro_owner[^\n;]*ai_ro_accountant[^\n;]*ai_ro_warehouse[^\n;]*ai_ro_sales\s*;", RegexOptions.IgnoreCase), sql);
+            Assert.Matches(new Regex($@"GRANT\s+EXECUTE\s+ON\s+FUNCTION\s+{fnName}\([^)]*\)\s+TO\s+app_rw_role\s*;", RegexOptions.IgnoreCase), sql);
+        }
     }
 
     [Fact]
@@ -852,6 +1000,61 @@ public sealed class AuthAndTenantIsolationTests
 
             await txNone.CommitAsync();
         }
+
+        // Verify live AuthService + TenantContextMiddleware under non-superuser app_rw_role with FORCE RLS
+        await using (var rolePassCmd = new NpgsqlCommand("ALTER ROLE app_rw_role WITH PASSWORD 'app_rw_test_pass';", testConn))
+        {
+            await rolePassCmd.ExecuteNonQueryAsync();
+        }
+
+        var appRwConnString = new NpgsqlConnectionStringBuilder(connString)
+        {
+            Username = "app_rw_role",
+            Password = "app_rw_test_pass"
+        }.ConnectionString;
+
+        await using var pgApp = new PostgresIdentityTestFactory(appRwConnString);
+        var pgAdmin = await pgApp.SeedUserAsync("pgadmin@platform.local", "AdminPass123!", "PG Admin", SystemRoles.PlatformAdmin);
+        var pgAdminToken = await pgApp.LoginAndGetTokenAsync(pgAdmin.Email, "AdminPass123!");
+        var pgTenant1 = await pgApp.ProvisionTenantViaApiAsync(pgAdminToken, "PG Co 1", "pg-co-1", "multi@pg.vn");
+        var pgTenant2 = await pgApp.ProvisionTenantViaApiAsync(pgAdminToken, "PG Co 2", "pg-co-2", "multi@pg.vn");
+
+        using var pgClient = pgApp.CreateClient();
+        var pgAccept1 = await pgClient.PostAsJsonAsync("/api/v1/auth/accept-invitation", new
+        {
+            token = pgTenant1.OwnerInvitation.InviteToken,
+            password = "PgUserPass123!",
+            fullName = "PG Multi Owner"
+        });
+        Assert.Equal(HttpStatusCode.OK, pgAccept1.StatusCode);
+
+        var pgAccept2 = await pgClient.PostAsJsonAsync("/api/v1/auth/accept-invitation", new
+        {
+            token = pgTenant2.OwnerInvitation.InviteToken,
+            password = "PgUserPass123!",
+            fullName = "PG Multi Owner"
+        });
+        Assert.Equal(HttpStatusCode.OK, pgAccept2.StatusCode);
+
+        // Login WITHOUT tenantId as app_rw_role -> returns session + all active workspaces
+        var pgLoginResp = await pgClient.PostAsJsonAsync("/api/v1/auth/login", new
+        {
+            email = "multi@pg.vn",
+            password = "PgUserPass123!"
+        });
+        Assert.Equal(HttpStatusCode.OK, pgLoginResp.StatusCode);
+        var pgLoginAuth = await pgLoginResp.Content.ReadFromJsonAsync<AuthResponse>();
+        Assert.NotNull(pgLoginAuth);
+        Assert.Equal(2, pgLoginAuth.Workspaces.Count);
+
+        // /api/v1/auth/me under TenantContextMiddleware + app_rw_role sees ALL active workspaces
+        using var pgUserClient = pgApp.CreateClient();
+        pgUserClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", pgLoginAuth.AccessToken);
+        var pgMeResp = await pgUserClient.GetAsync("/api/v1/auth/me");
+        Assert.Equal(HttpStatusCode.OK, pgMeResp.StatusCode);
+        var pgMe = await pgMeResp.Content.ReadFromJsonAsync<CurrentUserResponse>();
+        Assert.NotNull(pgMe);
+        Assert.Equal(2, pgMe.Workspaces.Count);
     }
 
     private sealed class TestTimeProvider : TimeProvider
@@ -874,54 +1077,8 @@ public sealed class AuthAndTenantIsolationTests
         }
     }
 
-    private sealed class IdentityTestFactory : WebApplicationFactory<Program>
+    private abstract class IdentityWebFactoryBase : WebApplicationFactory<Program>
     {
-        private readonly SqliteConnection _connection = new("DataSource=:memory:");
-
-        public TestTimeProvider Clock { get; } = new();
-        public RecordingTenantProvisioningHook ProvisioningHook { get; } = new();
-
-        public async Task InitializeAsync()
-        {
-            await _connection.OpenAsync();
-            using var scope = Services.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
-            await db.Database.EnsureCreatedAsync();
-        }
-
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseEnvironment("Development");
-            builder.ConfigureAppConfiguration((_, config) =>
-            {
-                config.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["Database:Provider"] = "Sqlite",
-                    ["ConnectionStrings:DefaultConnection"] = "DataSource=:memory:",
-                    ["Hangfire:EnableServer"] = "false",
-                    ["Jwt:Issuer"] = "SmeAssistant",
-                    ["Jwt:Audience"] = "SmeAssistant.Client",
-                    ["Jwt:SigningKey"] = "TEST_ONLY_SIGNING_KEY_AT_LEAST_32_CHARS_LONG!",
-                    ["Jwt:AccessTokenMinutes"] = "15",
-                    ["Jwt:RefreshTokenDays"] = "7"
-                });
-            });
-
-            builder.ConfigureServices(services =>
-            {
-                services.RemoveAll<DbContextOptions<IdentityDbContext>>();
-                services.RemoveAll<IdentityDbContext>();
-                services.AddDbContext<IdentityDbContext>((sp, opts) =>
-                {
-                    opts.UseSqlite(_connection);
-                });
-
-                services.RemoveAll<TimeProvider>();
-                services.AddSingleton<TimeProvider>(Clock);
-                services.AddSingleton<ITenantProvisioningHook>(ProvisioningHook);
-            });
-        }
-
         public async Task<User> SeedUserAsync(string email, string password, string fullName, string systemRole)
         {
             using var scope = Services.CreateScope();
@@ -976,11 +1133,103 @@ public sealed class AuthAndTenantIsolationTests
             resp.EnsureSuccessStatusCode();
             return (await resp.Content.ReadFromJsonAsync<ProvisionTenantResponse>())!;
         }
+    }
+
+    private sealed class IdentityTestFactory : IdentityWebFactoryBase
+    {
+        private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"sme_identity_test_{Guid.NewGuid():N}.db");
+        private readonly string _connectionString;
+
+        public IdentityTestFactory()
+        {
+            _connectionString = $"Data Source={_dbPath};Default Timeout=5";
+        }
+
+        public TestTimeProvider Clock { get; } = new();
+        public RecordingTenantProvisioningHook ProvisioningHook { get; } = new();
+
+        public async Task InitializeAsync()
+        {
+            await using var setupConn = new SqliteConnection(_connectionString);
+            await setupConn.OpenAsync();
+            await using (var walCmd = setupConn.CreateCommand())
+            {
+                walCmd.CommandText = "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;";
+                await walCmd.ExecuteNonQueryAsync();
+            }
+
+            using var scope = Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
+            await db.Database.EnsureCreatedAsync();
+        }
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Development");
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Database:Provider"] = "Sqlite",
+                    ["ConnectionStrings:DefaultConnection"] = _connectionString,
+                    ["Hangfire:EnableServer"] = "false",
+                    ["Jwt:Issuer"] = "SmeAssistant",
+                    ["Jwt:Audience"] = "SmeAssistant.Client",
+                    ["Jwt:SigningKey"] = "TEST_ONLY_SIGNING_KEY_AT_LEAST_32_CHARS_LONG!",
+                    ["Jwt:AccessTokenMinutes"] = "15",
+                    ["Jwt:RefreshTokenDays"] = "7"
+                });
+            });
+
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton<TimeProvider>(Clock);
+                services.AddSingleton<ITenantProvisioningHook>(ProvisioningHook);
+            });
+        }
 
         public override async ValueTask DisposeAsync()
         {
             await base.DisposeAsync();
-            await _connection.DisposeAsync();
+            SqliteConnection.ClearAllPools();
+            foreach (var suffix in new[] { string.Empty, "-wal", "-shm" })
+            {
+                var path = _dbPath + suffix;
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+        }
+    }
+
+    private sealed class PostgresIdentityTestFactory : IdentityWebFactoryBase
+    {
+        private readonly string _connectionString;
+
+        public PostgresIdentityTestFactory(string connectionString)
+        {
+            _connectionString = connectionString;
+        }
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Development");
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Database:Provider"] = "Npgsql",
+                    ["ConnectionStrings:DefaultConnection"] = _connectionString,
+                    ["Hangfire:EnableServer"] = "false",
+                    ["Jwt:Issuer"] = "SmeAssistant",
+                    ["Jwt:Audience"] = "SmeAssistant.Client",
+                    ["Jwt:SigningKey"] = "TEST_ONLY_SIGNING_KEY_AT_LEAST_32_CHARS_LONG!",
+                    ["Jwt:AccessTokenMinutes"] = "15",
+                    ["Jwt:RefreshTokenDays"] = "7"
+                });
+            });
         }
     }
 }

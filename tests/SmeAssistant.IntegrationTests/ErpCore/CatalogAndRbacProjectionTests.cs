@@ -719,19 +719,8 @@ public sealed class CatalogAndRbacProjectionTests
             await idDb.Database.EnsureCreatedAsync();
         }
 
-        await using (var erpDb = new ErpDbContext(
-            new DbContextOptionsBuilder<ErpDbContext>().UseNpgsql(connString).AddInterceptors(interceptor).Options,
-            tenantContext))
-        {
-            await erpDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
-        }
-
-        await using (var anomalyDb = new AnomalyAutomationDbContext(
-            new DbContextOptionsBuilder<AnomalyAutomationDbContext>().UseNpgsql(connString).AddInterceptors(interceptor).Options,
-            tenantContext))
-        {
-            await anomalyDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
-        }
+        await Infrastructure.PostgresTestSchemaHelper.EnsureAllSecondaryModuleTablesAsync(
+            connString, tenantContext, interceptor);
 
         await using (var rlsConn = new NpgsqlConnection(connString))
         {

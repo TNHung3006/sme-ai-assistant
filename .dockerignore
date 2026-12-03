@@ -1,0 +1,14 @@
+.git/
+.superpowers/
+.vs/
+.vscode/
+.idea/
+**/bin/
+**/obj/
+**/node_modules/
+**/dist/
+TestResults/
+infra/.env
+*.user
+*.suo
+*.log

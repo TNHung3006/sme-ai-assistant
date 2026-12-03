@@ -1004,23 +1004,8 @@ public sealed class AuthAndTenantIsolationTests
             await db.SaveChangesAsync();
         }
 
-        var erpOptions = new DbContextOptionsBuilder<ErpDbContext>()
-            .UseNpgsql(connString)
-            .AddInterceptors(interceptor)
-            .Options;
-        await using (var erpDb = new ErpDbContext(erpOptions, tenantContext))
-        {
-            await erpDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
-        }
-
-        var anomalyOptions = new DbContextOptionsBuilder<AnomalyAutomationDbContext>()
-            .UseNpgsql(connString)
-            .AddInterceptors(interceptor)
-            .Options;
-        await using (var anomalyDb = new AnomalyAutomationDbContext(anomalyOptions, tenantContext))
-        {
-            await anomalyDb.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
-        }
+        await Infrastructure.PostgresTestSchemaHelper.EnsureAllSecondaryModuleTablesAsync(
+            connString, tenantContext, interceptor);
 
         await using (var rlsConn = new NpgsqlConnection(connString))
         {
